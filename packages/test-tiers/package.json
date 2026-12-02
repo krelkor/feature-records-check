@@ -1,0 +1,46 @@
+{
+  "name": "@krelkor/test-tiers",
+  "version": "0.1.0",
+  "description": "House test tiers for vitest: one tier tag per test file, the test_tiers rules-file schema, and the config-load checks.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krelkor/feature-records-check.git",
+    "directory": "packages/test-tiers"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "test-tiers": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.17"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "vitest": ">=4.1.0 <5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "4.1.6"
+  },
+  "packageManager": "pnpm@12.9.1"
+}

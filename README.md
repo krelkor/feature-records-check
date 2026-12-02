@@ -5,6 +5,8 @@
 This package is a generic checker and carries no project-specific rules.
 Each project defines its own rules, surface patterns, and records folder in its own `.agents/pipeline.yaml` on its default branch.
 
+The repository also hosts [`packages/test-tiers`](packages/test-tiers/README.md), the house test-tier package for vitest. It is released separately, under `test-tiers-v*` tags.
+
 ## What It Checks
 
 The checker evaluates seven consistency checks across feature surfaces, records, and the index:
