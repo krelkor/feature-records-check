@@ -1,0 +1,4 @@
+node_modules/
+test/.tmp/
+# dist/ is committed (consumers install it); re-include it past any global ignore.
+!/dist/
