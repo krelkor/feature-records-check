@@ -2,6 +2,7 @@
 // The `test-tiers` command. v0.1 carries `check` and `tag --classify`.
 import { relative, sep } from 'node:path';
 import { writeFileSync } from 'node:fs';
+import { checkTestFiles } from './file-checks.js';
 import { quarantineProblems } from './quarantine.js';
 import { loadTestTiers } from './rules.js';
 import { classify, signalsFor, testFileFacts, tierTag } from './tiers.js';
@@ -52,6 +53,10 @@ async function check(args) {
     problems.push(...head.problems);
     const loaded = await configTestFiles(root);
     problems.push(...loaded.problems);
+    // The same per-file checks over the files the config resolves, so a config that
+    // does not call defineTierProjects cannot pass `check`.
+    if (head.resolved && loaded.files)
+        problems.push(...checkTestFiles(tree, loaded.files, head.resolved).problems);
     if (base !== undefined) {
         let baseTree;
         try {

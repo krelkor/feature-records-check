@@ -32,6 +32,13 @@ describe('test-tiers check', () => {
     expect(r.stderr).toContain('tests/untagged.test.ts: no tier tag');
   });
 
+  it('runs the per-file checks even when the vitest config does not call defineTierProjects', () => {
+    const plain = "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { include: ['tests/**/*.test.ts'] } });\n";
+    const r = cli(repo({ 'vitest.config.ts': plain, 'tests/unit.test.ts': fast(), 'tests/untagged.test.ts': "import { it } from 'vitest';\nit('x', () => {});\n" }), ['check']);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('tests/untagged.test.ts: no tier tag');
+  });
+
   it('with --base, refuses a change that loosens never_quarantine and quarantines a protected test in one go', () => {
     const dir = repo({ 'tests/guards/money.test.ts': fast() });
     git(dir, ['init', '-q', '-b', 'main']);

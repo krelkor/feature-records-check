@@ -54,6 +54,9 @@ async function check(args: string[]): Promise<number> {
   problems.push(...head.problems);
   const loaded = await configTestFiles(root);
   problems.push(...loaded.problems);
+  // The same per-file checks over the files the config resolves, so a config that
+  // does not call defineTierProjects cannot pass `check`.
+  if (head.resolved && loaded.files) problems.push(...checkTestFiles(tree, loaded.files, head.resolved).problems);
 
   if (base !== undefined) {
     let baseTree;

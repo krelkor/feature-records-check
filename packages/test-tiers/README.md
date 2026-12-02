@@ -99,7 +99,8 @@ The validation rules:
 
 ```text
 test-tiers check [--base <ref>]
-    Validates test_tiers, loads the repo's vitest config (running the config-load checks) and lists its test files.
+    Validates test_tiers, loads the repo's vitest config (running the config-load checks), and runs the same
+    per-file checks over the test files that config resolves, so it also catches a config that skips the loader.
     With --base, also validates <ref>'s test_tiers and applies the quarantine refusals against <ref>'s rules,
     so a change cannot loosen never_quarantine and quarantine a protected test at once. Exit 1, one line per problem.
 test-tiers tag --classify [--write] [<glob>...]
