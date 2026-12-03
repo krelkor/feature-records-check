@@ -664,6 +664,118 @@ EOF
   pass "existing file kind keeps its behaviour beside the new cli-command kind"
 }
 
+# --- local pre-push mode ---------------------------------------------------
+
+# parity_case <name> <edit-fn> <expected-rc>: run the pre-push form (uncommitted working
+# tree, --pr-body-file) and the CI form (fresh clone at the pushed head sha, --pr-body)
+# on the same diff and body, and require the same exit code and the same JSON verdict.
+parity_case() {
+  local name=$1 edit_fn=$2 expected_rc=$3
+  local root="$TMP_DIR/parity_$name" dev ci body local_out ci_out local_rc=0 ci_rc=0 sha
+  dev="$root/dev"; ci="$root/ci"; body="$root/pr-body.md"
+  mkdir -p "$root"
+  git init -q --bare -b main "$root/origin.git"
+  git clone -q "$root/origin.git" "$dev" 2>/dev/null
+  git -C "$dev" config user.email "test@example.com"
+  git -C "$dev" config user.name "tester"
+  mkdir -p "$dev/.agents" "$dev/src/components" "$dev/docs/feature-map"
+  cat > "$dev/.agents/pipeline.yaml" <<'EOF'
+feature_map: docs/feature-map
+feature_records:
+  mode: blocking
+  surfaces:
+    - glob: "src/components/*.tsx"
+      kind: file
+EOF
+  printf 'export const Nav = () => null;\n' > "$dev/src/components/nav.tsx"
+  cat > "$dev/docs/feature-map/nav.md" <<EOF
+---
+type: Feature
+title: Nav
+description: Navigation bar
+resource: src/components/nav.tsx
+tags: [nav]
+sources:
+  - { id: nav, resource: src/components/nav.tsx, title: "code: nav" }
+generated: { by: "test", at: "2026-11-06T12:00:00Z" }
+status: draft
+automation: mapped
+number_changing: false
+---
+
+$RECORD_BODY
+EOF
+  cat > "$dev/docs/feature-map/README.md" <<'EOF'
+# Feature Map
+
+| Feature | Trigger keywords | Resource | Automation | Record |
+|---|---|---|---|---|
+| Nav | nav | `src/components/nav.tsx` | mapped | [nav.md](nav.md) |
+EOF
+  git -C "$dev" add -A
+  git -C "$dev" commit -qm "main base"
+  git -C "$dev" push -q origin main 2>/dev/null
+  git -C "$dev" checkout -qb pr
+
+  "$edit_fn" "$dev"
+  printf 'Tidy the nav.\n\nNo behaviour change intended.\n' > "$body"
+
+  # Pre-push: the change is still uncommitted in the working tree.
+  local_out=$(bash "$CHECK_SCRIPT" "$dev" --base-ref origin/main --pr-body-file "$body" --json 2>&1) || local_rc=$?
+
+  # CI: the pushed head, checked out fresh, with the same body passed inline.
+  git -C "$dev" add -A
+  git -C "$dev" commit -qm "pr change"
+  git -C "$dev" push -q origin pr 2>/dev/null
+  sha=$(git -C "$dev" rev-parse HEAD)
+  git clone -q "$root/origin.git" "$ci" 2>/dev/null
+  git -C "$ci" checkout -q --detach "$sha"
+  ci_out=$(bash "$CHECK_SCRIPT" "$ci" --base-ref origin/main --pr-body "$(cat "$body")" --json 2>&1) || ci_rc=$?
+
+  assert_equals "$expected_rc" "$local_rc" "$name: pre-push exit code" || return 1
+  assert_equals "$ci_rc" "$local_rc" "$name: pre-push and CI exit codes agree" || return 1
+  assert_equals "$ci_out" "$local_out" "$name: pre-push and CI verdicts agree" || return 1
+  printf '%s' "$local_out"
+}
+
+edit_source_only() {
+  printf 'export const Nav = () => "changed";\n' > "$1/src/components/nav.tsx"
+}
+
+edit_source_and_record() {
+  edit_source_only "$1"
+  sed -i 's/^description: Navigation bar$/description: Navigation bar, changed/' "$1/docs/feature-map/nav.md"
+}
+
+test_local_mode_matches_ci() {
+  local out
+
+  out=$(parity_case forgotten edit_source_only 1) || return 1
+  assert_contains "$out" '"feature-records-changed-source"' "forgotten record is a changed-source error" || return 1
+  assert_contains "$out" "src/components/nav.tsx" "forgotten record names the changed source" || return 1
+
+  out=$(parity_case clean edit_source_and_record 0) || return 1
+  assert_not_contains "$out" '"severity": "error"' "clean change has no errors" || return 1
+
+  pass "pre-push run (working tree + --pr-body-file) reports CI's verdict on a forgotten and a clean record"
+}
+
+test_unreadable_pr_body_file_fails() {
+  local dir="$TMP_DIR/next_project" out rc=0
+  out=$(bash "$CHECK_SCRIPT" "$dir" --pr-body-file "$TMP_DIR/no-such-body.md" 2>&1) || rc=$?
+  assert_equals 2 "$rc" "unreadable --pr-body-file exits 2" || return 1
+  assert_contains "$out" "--pr-body-file not readable" "unreadable --pr-body-file is named" || return 1
+  pass "an unreadable --pr-body-file fails instead of skipping check 6"
+}
+
+test_readme_pre_push_example() {
+  local block
+  block=$(awk '/^## Running It Before Push$/ { found=1 } found && /^```bash$/ { inside=1; next } inside && /^```$/ { exit } inside { print }' "$SCRIPT_DIR/README.md")
+  assert_contains "$block" "--base-ref" "pre-push example passes the base ref" || return 1
+  assert_contains "$block" "--pr-body-file" "pre-push example passes the PR body file" || return 1
+  pass "README documents the pre-push invocation"
+}
+
 # Existing kinds' test functions above are unchanged; they run verbatim here.
 test_next_page_project
 test_file_surface_project
@@ -674,6 +786,9 @@ test_cli_command_project
 test_cli_command_missing_provenance
 test_cli_command_output_hash_mismatch
 test_existing_kinds_with_cli_command
+test_local_mode_matches_ci
+test_unreadable_pr_body_file_fails
+test_readme_pre_push_example
 
 echo "All $passed tests passed!"
 exit 0

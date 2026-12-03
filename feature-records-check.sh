@@ -36,7 +36,9 @@
 #   --base-ref <ref>         Base git ref for main-side comparison
 #   --head-ref <ref>         Head git ref for comparison (default: HEAD)
 #   --pr-body <text>         PR description text to search for opt-outs
-#   --pr-body-file <path>    File containing PR description text
+#   --pr-body-file <path>    File containing PR description text (exit 2 if unreadable).
+#                            With the default head (the working tree) this is the local
+#                            pre-push run of the same checks CI runs on the PR.
 #   --evidence-file <path>   Write extracted opt-outs to pr-evidence.json for the PR card
 #   --findings-file <path>   Write findings JSON to file
 #   --mode <mode>            Force mode: report-only or blocking
@@ -129,7 +131,14 @@ if [ -z "$base_ref" ]; then
   base_ref=${FEATURE_RECORDS_BASE_REF:-}
 fi
 
-if [ "$pr_body_set" -eq 0 ] && [ -n "$pr_body_file" ] && [ -f "$pr_body_file" ]; then
+# A named body file that cannot be read is an error: silently running without a body
+# would turn check 6 into an info line and pass a change that CI then fails.
+if [ -n "$pr_body_file" ] && { [ ! -f "$pr_body_file" ] || [ ! -r "$pr_body_file" ]; }; then
+  echo "error: --pr-body-file not readable: $pr_body_file" >&2
+  exit 2
+fi
+
+if [ "$pr_body_set" -eq 0 ] && [ -n "$pr_body_file" ]; then
   pr_body=$(cat "$pr_body_file")
   pr_body_set=1
 fi

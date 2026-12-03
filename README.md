@@ -153,6 +153,23 @@ Run directly against the current repository:
 ./feature-records-check.sh --json
 ```
 
+## Running It Before Push
+
+Check 6 needs the PR description, so without one it only prints an info line and leaves the verdict to CI.
+To get CI's verdict before pushing, write the description the PR will carry to a file and pass it with the base ref the PR targets.
+The checker then reads the working tree (committed, uncommitted and untracked changes against the merge base) and makes no network call:
+
+```bash
+git fetch origin main   # the only network step, and only if origin/main may be stale
+.feature-records-check/feature-records-check.sh \
+  --base-ref origin/main \
+  --pr-body-file pr-body.md
+```
+
+It runs the same checks CI runs and gives the same verdict for the same diff and description, so a review pipeline's test or lint command can call it to block the push on a forgotten record.
+The exit code is `1` on an error in `blocking` mode, `0` otherwise, and `2` for a usage error, including a `--pr-body-file` that cannot be read.
+Add `--json` for the machine-readable verdict.
+
 ## Running It in GitHub Actions
 
 Fetch this repository at a pinned tag so every project runs the same version, and upgrade by changing the tag.
