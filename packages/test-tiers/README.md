@@ -2,7 +2,7 @@
 
 House test tiers for vitest. Every test file declares one tier, and the repo's `.agents/pipeline.yaml` holds a `test_tiers` section. The package holds the shared rules and code. Each repo supplies only its data: tier tags, signal names and never-quarantine globs.
 
-v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. v0.3 adds `init`, the scaffold for a new or adopting repo. v0.3.1 adds the loader's `exclude`, so test discovery skips what the repo's vitest `exclude` skips.
+v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. v0.3 adds `init`, the scaffold for a new or adopting repo. v0.3.1 adds the loader's `exclude`, so test discovery skips what the repo's vitest `exclude` skips. v0.3.2 adds the tier sequencer, so tier projects run their files in vitest's usual order rather than grouped by tier.
 
 ## Install
 
@@ -10,7 +10,7 @@ Install it as a pnpm git dependency, pinned by tag, then run `pnpm exec test-tie
 
 ```json
 "devDependencies": {
-  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.3.1&path:/packages/test-tiers"
+  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.3.2&path:/packages/test-tiers"
 },
 "scripts": {
   "test": "test-tiers run --lane local"
@@ -53,9 +53,11 @@ export default defineConfig({
 });
 ```
 
-It returns `projects` (one per tier in use, named `tier-fast`, `tier-integration` and `tier-browser`), `tags` (the three tier tags and `quarantine`), `strictTags: true` and `reporters`. Do not keep a separate `reporters` key next to the spread: it would replace the composed list.
+It returns `projects` (one per tier in use, named `tier-fast`, `tier-integration` and `tier-browser`), `tags` (the three tier tags and `quarantine`), `strictTags: true`, `sequence` and `reporters`. Do not keep a separate `reporters` or `sequence` key next to the spread: it would replace the composed value.
 
 **Exclude.** `exclude` takes vitest's `exclude` globs (a string or a list, relative to `root`); the default is vitest's `configDefaults.exclude`. Test discovery drops a matching file before any check, so it is neither validated nor a member of a tier project; the `never_quarantine` checks skip it too. Pass the repo's exclude here, not in a separate `test.exclude` next to the spread, which the loader never sees: a stray copy of the suite (a killed mutation run's, say) would then fail config load or join the tiers. `node_modules` and `.git` are never searched. The commands that list files without loading the config (`tag --classify`, and the rules checks in `check` and `plan`) use the default.
+
+**Sequence.** The returned `sequence.sequencer` is the tier sequencer. Vitest's own sequencer sorts files by project name first, which with tier projects would run every `tier-browser` file first and every `tier-integration` file last. The tier sequencer keeps vitest's order without that step: `sequence.groupOrder`, then isolated projects, then files with no cached result, failed files and the longest files (or, with no cached durations, the largest), across all tiers. So turning tiers on does not change which files run together. Pass the repo's own sequence options as `sequence` in the call: they are kept over the loader's default, and when they set `sequencer` or `shuffle` the tier sequencer is not installed, so the repo's choice wins. With the tier sequencer installed, the command-line `--sequence.shuffle` shuffles tests within each file but not the file order; set `shuffle` in the call to shuffle files.
 
 At every config load, in every vitest run, it fails with one line per problem when:
 - `<root>/.agents/pipeline.yaml` is missing, or it has no `test_tiers` section, or the section is invalid. The checks never switch off;
@@ -134,7 +136,7 @@ test-tiers init [--browser next-app --routes-from <file>#<EXPORT>]
 
 Run once at the repo root, after installing the package. It computes every edit first. When any edit would overwrite something already there, it prints one line per refusal and writes nothing. Otherwise it writes:
 
-- **The loader**, into the config vitest loads: a `vitest.config.*`, else a `vite.config.*`, in vitest's own lookup order, or a new `vitest.config.ts` when there is none. So it never creates a `vitest.config.ts` beside a `vite.config.*`. It adds `...defineTierProjects({ root, include, exclude, reporters })` as the last entry of `test`, and moves the config's own `include`, `exclude` and `reporters` (with the comments above them) into the call. init finds test files with the moved `include` and `exclude` when they are literals, and with vitest's defaults (plus a note) when they are not. The other `test` options stay as shared options that each tier project extends. `root` is `import.meta.dirname`, or `__dirname` when the config already uses that. A config with no `test` block gets one, and a config that imports `defineConfig` from `vite` also gets the `vitest/config` types reference.
+- **The loader**, into the config vitest loads: a `vitest.config.*`, else a `vite.config.*`, in vitest's own lookup order, or a new `vitest.config.ts` when there is none. So it never creates a `vitest.config.ts` beside a `vite.config.*`. It adds `...defineTierProjects({ root, include, exclude, reporters, sequence })` as the last entry of `test`, and moves the config's own `include`, `exclude`, `reporters` and `sequence` (with the comments above them) into the call. init finds test files with the moved `include` and `exclude` when they are literals, and with vitest's defaults (plus a note) when they are not. The other `test` options stay as shared options that each tier project extends. `root` is `import.meta.dirname`, or `__dirname` when the config already uses that. A config with no `test` block gets one, and a config that imports `defineConfig` from `vite` also gets the `vitest/config` types reference.
 - **`package.json`**: `scripts.test` becomes `test-tiers run --lane local`, and init prints the old value. When the package is not yet a dependency, it is added as a devDependency pinned to this release's tag.
 - **`.agents/pipeline.yaml`**: a `test_tiers` section, appended to the file or written as a new file, with both lanes `off`. `never_quarantine` is seeded with each of `tests/guards/**`, `tests/gates/**` and `**/*.guard.test.*` that holds a test file, and init prints them for review. The section passes the same validation as config load before it is written.
 - **CI**: when exactly one workflow step runs the suite (`pnpm test`, or vitest itself), it gets the [CI steps](#ci-steps) around it. The step itself keeps its name, env and timeout, and its trailing arguments are kept, so `pnpm test --maxWorkers=2` becomes `pnpm exec test-tiers run --lane ci --plan … --json-out … --maxWorkers=2`. The step's env is also copied to the quarantine step.

@@ -1,11 +1,18 @@
 // defineTierProjects: the loader a repo's vitest config calls. It reads the rules
 // file from the config's own directory, runs the per-file checks, and returns one
-// vitest project per tier plus the tags and the reporters.
+// vitest project per tier plus the tags, the reporters and the tier sequencer.
 import { isAbsolute, resolve } from 'node:path';
 import { checkTestFiles } from './file-checks.js';
 import { loadTestTiers } from './rules.js';
+import { TierSequencer } from './sequencer.js';
 import { QUARANTINE_TAG, TIERS, tierTag } from './tiers.js';
 import { workingTree } from './tree.js';
+/** The repo's sequence options over the tier sequencer, which a repo's own sequencer or shuffle replaces. */
+function composeSequence(repo) {
+    if (repo?.sequencer || repo?.shuffle)
+        return repo;
+    return { sequencer: TierSequencer, ...repo };
+}
 /** The env variable `test-tiers run` sets to get vitest's JSON report without a CLI reporter. */
 export const JSON_OUT_ENV = 'TEST_TIERS_JSON_OUT';
 /** Escape glob syntax so a file path such as `src/app/(app)/[id]/x.test.ts` matches only itself. */
@@ -48,5 +55,5 @@ export function defineTierProjects(options) {
         { name: QUARANTINE_TAG, description: 'test-tiers: a flaky test held out of blocking runs' },
     ];
     const reporters = composeReporters(options.reporters);
-    return { projects, tags, strictTags: true, ...(reporters === undefined ? {} : { reporters }) };
+    return { projects, tags, strictTags: true, sequence: composeSequence(options.sequence), ...(reporters === undefined ? {} : { reporters }) };
 }

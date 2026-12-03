@@ -176,6 +176,29 @@ export default defineConfig({
     expect(tagAndList(dir)).toEqual({ 'tests/unit.test.ts': 'tier-fast' });
   });
 
+  it('moves sequence into the call, so the spread keeps the repo\'s sequence options next to the tier sequencer', () => {
+    const config = `import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['tests/**/*.test.ts'],
+    sequence: { hooks: 'list' },
+  },
+});
+`;
+    const dir = repo({ 'vitest.config.ts': config, 'tests/unit.test.ts': untagged(fast()) });
+    const r = cli(dir, ['init']);
+    expect(r.status, output(r)).toBe(0);
+    expect(r.stdout).toContain('moved include and sequence into it');
+    expect(read(dir, 'vitest.config.ts')).toContain(`  test: {
+    ...defineTierProjects({
+      root: import.meta.dirname, // the config's own directory, never process.cwd()
+      include: ['tests/**/*.test.ts'],
+      sequence: { hooks: 'list' },
+    }),
+  },`);
+    expect(tagAndList(dir)).toEqual({ 'tests/unit.test.ts': 'tier-fast' });
+  });
+
   it('refuses, writing nothing, when test_tiers, test.projects or the loader is already there', () => {
     const cases: Record<string, string>[] = [
       { 'vitest.config.ts': CONFIG, '.agents/pipeline.yaml': 'test_tiers:\n  version: 1\n' },

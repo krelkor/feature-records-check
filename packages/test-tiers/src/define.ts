@@ -1,14 +1,16 @@
 // defineTierProjects: the loader a repo's vitest config calls. It reads the rules
 // file from the config's own directory, runs the per-file checks, and returns one
-// vitest project per tier plus the tags and the reporters.
+// vitest project per tier plus the tags, the reporters and the tier sequencer.
 import { isAbsolute, resolve } from 'node:path';
 import type { TestProjectInlineConfiguration, TestTagDefinition, TestUserConfig } from 'vitest/config';
 import { checkTestFiles } from './file-checks.js';
 import { loadTestTiers } from './rules.js';
+import { TierSequencer } from './sequencer.js';
 import { QUARANTINE_TAG, type Tier, TIERS, tierTag } from './tiers.js';
 import { type Exclude, workingTree } from './tree.js';
 
 type Reporters = NonNullable<TestUserConfig['reporters']>;
+type Sequence = NonNullable<TestUserConfig['sequence']>;
 type ProjectTestConfig = NonNullable<TestProjectInlineConfiguration['test']>;
 
 export interface TierProjectsOptions {
@@ -25,13 +27,26 @@ export interface TierProjectsOptions {
   overrides?: Partial<Record<Tier, ProjectTestConfig>>;
   /** The repo's own reporters. Default: vitest's default list. */
   reporters?: Reporters;
+  /**
+   * The repo's own `sequence` options, kept over the loader's default. The default is the
+   * tier sequencer (vitest's base file order without project-name grouping); a repo that
+   * sets `sequencer` or `shuffle` here gets vitest's handling of those instead.
+   */
+  sequence?: Sequence;
 }
 
 export interface TierProjects {
   projects: TestProjectInlineConfiguration[];
   tags: TestTagDefinition[];
   strictTags: true;
+  sequence: Sequence;
   reporters?: Reporters;
+}
+
+/** The repo's sequence options over the tier sequencer, which a repo's own sequencer or shuffle replaces. */
+function composeSequence(repo: Sequence | undefined): Sequence {
+  if (repo?.sequencer || repo?.shuffle) return repo;
+  return { sequencer: TierSequencer, ...repo };
 }
 
 /** The env variable `test-tiers run` sets to get vitest's JSON report without a CLI reporter. */
@@ -79,5 +94,5 @@ export function defineTierProjects(options: TierProjectsOptions): TierProjects {
     { name: QUARANTINE_TAG, description: 'test-tiers: a flaky test held out of blocking runs' },
   ];
   const reporters = composeReporters(options.reporters);
-  return { projects, tags, strictTags: true, ...(reporters === undefined ? {} : { reporters }) };
+  return { projects, tags, strictTags: true, sequence: composeSequence(options.sequence), ...(reporters === undefined ? {} : { reporters }) };
 }

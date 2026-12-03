@@ -2,6 +2,7 @@ import type { TestProjectInlineConfiguration, TestTagDefinition, TestUserConfig 
 import { type Tier } from './tiers.js';
 import { type Exclude } from './tree.js';
 type Reporters = NonNullable<TestUserConfig['reporters']>;
+type Sequence = NonNullable<TestUserConfig['sequence']>;
 type ProjectTestConfig = NonNullable<TestProjectInlineConfiguration['test']>;
 export interface TierProjectsOptions {
     /** The config's own directory: pass `import.meta.dirname` (or `__dirname`). Never `process.cwd()`. */
@@ -17,11 +18,18 @@ export interface TierProjectsOptions {
     overrides?: Partial<Record<Tier, ProjectTestConfig>>;
     /** The repo's own reporters. Default: vitest's default list. */
     reporters?: Reporters;
+    /**
+     * The repo's own `sequence` options, kept over the loader's default. The default is the
+     * tier sequencer (vitest's base file order without project-name grouping); a repo that
+     * sets `sequencer` or `shuffle` here gets vitest's handling of those instead.
+     */
+    sequence?: Sequence;
 }
 export interface TierProjects {
     projects: TestProjectInlineConfiguration[];
     tags: TestTagDefinition[];
     strictTags: true;
+    sequence: Sequence;
     reporters?: Reporters;
 }
 /** The env variable `test-tiers run` sets to get vitest's JSON report without a CLI reporter. */
