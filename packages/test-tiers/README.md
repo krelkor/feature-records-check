@@ -2,15 +2,15 @@
 
 House test tiers for vitest. Every test file declares one tier, and the repo's `.agents/pipeline.yaml` holds a `test_tiers` section. The package holds the shared rules and code. Each repo supplies only its data: tier tags, signal names and never-quarantine globs.
 
-v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. `init` is not in v0.2.
+v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. v0.3 adds `init`, the scaffold for a new or adopting repo.
 
 ## Install
 
-Install it as a pnpm git dependency, pinned by tag:
+Install it as a pnpm git dependency, pinned by tag, then run `pnpm exec test-tiers init` (see [`init`](#init)):
 
 ```json
 "devDependencies": {
-  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.2.0&path:/packages/test-tiers"
+  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.3.0&path:/packages/test-tiers"
 },
 "scripts": {
   "test": "test-tiers run --lane local"
@@ -122,7 +122,29 @@ test-tiers run-files --report <out.json> -- <file>...
     The culprit finder's default runner.
 test-tiers nightly-report --vitest-json <file> [--quarantine-json <file>] --out test-tiers-nightly.json
     Turns vitest's JSON report into the nightly artifact.
+test-tiers init [--browser next-app --routes-from <file>#<EXPORT>]
+    Scaffolds tiers into the repo at the current directory (below). Refuses, writing nothing, when it would
+    overwrite what it finds.
 ```
+
+### `init`
+
+Run once at the repo root, after installing the package. It computes every edit first. When any edit would overwrite something already there, it prints one line per refusal and writes nothing. Otherwise it writes:
+
+- **The loader**, into the config vitest loads: a `vitest.config.*`, else a `vite.config.*`, in vitest's own lookup order, or a new `vitest.config.ts` when there is none. So it never creates a `vitest.config.ts` beside a `vite.config.*`. It adds `...defineTierProjects({ root, include, reporters })` as the last entry of `test`, and moves the config's own `include` and `reporters` (with the comments above them) into the call. The other `test` options stay as shared options that each tier project extends. `root` is `import.meta.dirname`, or `__dirname` when the config already uses that. A config with no `test` block gets one, and a config that imports `defineConfig` from `vite` also gets the `vitest/config` types reference.
+- **`package.json`**: `scripts.test` becomes `test-tiers run --lane local`, and init prints the old value. When the package is not yet a dependency, it is added as a devDependency pinned to this release's tag.
+- **`.agents/pipeline.yaml`**: a `test_tiers` section, appended to the file or written as a new file, with both lanes `off`. `never_quarantine` is seeded with each of `tests/guards/**`, `tests/gates/**` and `**/*.guard.test.*` that holds a test file, and init prints them for review. The section passes the same validation as config load before it is written.
+- **CI**: when exactly one workflow step runs the suite (`pnpm test`, or vitest itself), it gets the [CI steps](#ci-steps) around it. The step itself keeps its name, env and timeout, and its trailing arguments are kept, so `pnpm test --maxWorkers=2` becomes `pnpm exec test-tiers run --lane ci --plan … --json-out … --maxWorkers=2`. The step's env is also copied to the quarantine step.
+- **`.no-mistakes.yaml`**: `commands.test: pnpm test`, when the file exists and has no `commands.test`.
+
+Then it proposes a tier for every test file, as `tag --classify` does, but only as a dry run. Review the proposal and run `pnpm exec test-tiers tag --classify --write`. Until the files are tagged, config load fails on each untagged file.
+
+It refuses when `test_tiers` exists, when the config already calls `defineTierProjects` or sets `test.projects`, `workspace`, `tags` or `strictTags`, when a workflow already runs `test-tiers plan`, when the config is CommonJS, or when it cannot find exactly one `test` object (or one `defineConfig({ … })` to add one to). Edit by hand from [The loader](#the-loader) in those cases. In some cases it changes nothing and prints a note, and you finish that part by hand:
+- no workflow step runs the tests, or more than one does;
+- the workflow has no `schedule` trigger, so the nightly steps never run;
+- a `vitest.*.config.*` spreads the loaded config's `test`, as a Stryker config does. That config then inherits the tier projects, and needs `projects: undefined` in its own `test` block.
+
+`--browser next-app --routes-from <file>#<EXPORT>` adds the `routes` block (`kind: next-app`, `app_dir` = whichever of `src/app` and `app` holds pages). `from` names the exported list of routes the browser tests visit.
 
 ### Plans
 
@@ -175,7 +197,7 @@ Plan JSON:
 
 ### CI steps
 
-Every event, after install, replacing the plain test step (off a pull request the base is empty, so the plan is everything):
+`init` writes these around the repo's test step. Every event, after install, replacing the plain test step (off a pull request the base is empty, so the plan is everything):
 
 ```yaml
       - name: Test plan

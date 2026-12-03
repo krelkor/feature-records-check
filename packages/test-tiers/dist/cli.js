@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// The `test-tiers` command: `check`, `tag --classify` (v0.1), and `plan`, `run`,
-// `run-files`, `nightly-report` (v0.2, in commands.ts).
-import { writeFileSync } from 'node:fs';
+// The `test-tiers` command: `check`, `tag --classify` (v0.1), `plan`, `run`,
+// `run-files`, `nightly-report` (v0.2, in commands.ts) and `init` (v0.3, in init.ts).
 import { nightlyReportCommand, planCommand, runCommand, runFilesCommand } from './commands.js';
 import { checkTestFiles } from './file-checks.js';
+import { initCommand } from './init.js';
 import { refusalsAgainst } from './quarantine.js';
 import { loadTestTiers } from './rules.js';
 import { openSession } from './session.js';
-import { classify, signalsFor, testFileFacts, tierTag } from './tiers.js';
+import { proposeTags } from './tag.js';
+import { DEFAULT_INCLUDE, testFileFacts } from './tiers.js';
 import { commitTree, workingTree } from './tree.js';
 const USAGE = `usage:
   test-tiers check [--base <ref>]          validate test_tiers (from <ref> when given, else the working tree),
@@ -25,9 +26,11 @@ const USAGE = `usage:
   test-tiers run-files --report <out.json> -- <file>...
                                            run exactly these files once and write the normalized result
   test-tiers nightly-report --vitest-json <file> [--quarantine-json <file>] --out <file>
-                                           turn vitest's JSON report into test-tiers-nightly.json`;
-/** vitest's default `include` (4.1.x `defaultInclude`). */
-const DEFAULT_INCLUDE = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
+                                           turn vitest's JSON report into test-tiers-nightly.json
+  test-tiers init [--browser next-app --routes-from <file>#<EXPORT>]
+                                           scaffold tiers into this repo: the loader in the config vitest loads,
+                                           the test script, test_tiers, the CI steps and commands.test; refuses
+                                           (and writes nothing) when it would overwrite what it finds`;
 function fail(lines) {
     for (const line of lines)
         console.error(line);
@@ -102,26 +105,8 @@ function tag(args) {
     }
     if (!classifyFlag)
         return fail(['test-tiers tag: --classify is required', USAGE]);
-    const root = process.cwd();
-    const tree = workingTree(root);
-    // Repo signals from the rules file when it is readable; the defaults otherwise.
-    const rules = loadTestTiers(tree);
-    const signals = signalsFor(rules.resolved?.testTiers.signals);
-    const files = tree.glob(globs.length ? globs : DEFAULT_INCLUDE);
-    let untagged = 0;
-    for (const file of files) {
-        const code = tree.read(file) ?? '';
-        if (testFileFacts(code).tierTags.length > 0)
-            continue;
-        untagged++;
-        const { tier, because } = classify(code, signals);
-        console.log(`${tierTag(tier)}\t${file}${because ? `\t(${because})` : ''}`);
-        if (write) {
-            const shebang = code.startsWith('#!') ? code.slice(0, code.indexOf('\n') + 1) : '';
-            writeFileSync(`${root}/${file}`, `${shebang}// @module-tag ${tierTag(tier)}\n${code.slice(shebang.length)}`);
-        }
-    }
-    console.error(`test-tiers tag: ${untagged} untagged of ${files.length} test files${write ? ', tagged' : ' (dry run; --write to apply)'}`);
+    const { untagged, files } = proposeTags(process.cwd(), globs.length ? globs : DEFAULT_INCLUDE, write);
+    console.error(`test-tiers tag: ${untagged} untagged of ${files} test files${write ? ', tagged' : ' (dry run; --write to apply)'}`);
     return 0;
 }
 async function main(argv) {
@@ -138,6 +123,8 @@ async function main(argv) {
         return runFilesCommand(rest);
     if (command === 'nightly-report')
         return nightlyReportCommand(rest);
+    if (command === 'init')
+        return initCommand(rest);
     if (command === '--help' || command === '-h' || command === 'help') {
         console.log(USAGE);
         return 0;

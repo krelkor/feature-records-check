@@ -128,6 +128,18 @@ function skipToInitializer(src, i) {
     }
     throw new LiteralError('the export has no initializer');
 }
+/** The literal that is the whole of `src` (comments allowed), or undefined when `src` is anything else. */
+export function parseLiteral(src) {
+    try {
+        const [value, end] = parseValue(src, 0);
+        return skipSpace(src, end) === src.length ? value : undefined;
+    }
+    catch (err) {
+        if (err instanceof LiteralError)
+            return undefined;
+        throw err;
+    }
+}
 /** Read `export const NAME = <literal>` from source text. */
 export function readExportLiteralFrom(src, name) {
     const decl = new RegExp(`export\\s+const\\s+${name.replace(/[$]/g, '\\$')}\\b`).exec(src);

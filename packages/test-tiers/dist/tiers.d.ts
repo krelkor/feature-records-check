@@ -6,6 +6,8 @@ export declare const QUARANTINE_TAG = "quarantine";
 export declare const QUARANTINE_CAP = 5;
 /** The rules file, relative to the root the vitest config passes. */
 export declare const RULES_FILE = ".agents/pipeline.yaml";
+/** vitest's default `include` (4.1.x `defaultInclude`). */
+export declare const DEFAULT_INCLUDE: string[];
 export interface Signal {
     readonly label: string;
     readonly test: (code: string) => boolean;
