@@ -1,9 +1,9 @@
 // A read-only view of a repository's files: the working tree, or one commit
 // (a base ref). Every check reads files through a Tree, so the same rule runs
 // against the working tree at config load and against base in `check --base`.
-import { execFileSync } from 'node:child_process';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { join, matchesGlob } from 'node:path';
+import { git } from './git.js';
 
 export interface Tree {
   /** What the tree is, for messages: the root path, or `<ref>` for a commit. */
@@ -37,10 +37,6 @@ export function workingTree(root: string): Tree {
       return [...new Set(found)].sort();
     },
   };
-}
-
-function git(root: string, args: string[]): string {
-  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 /** The tree of commit `ref` in the repository at `root`. Throws when the ref does not resolve. */

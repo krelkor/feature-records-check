@@ -1,5 +1,5 @@
 // The quarantine refusal rules (section 6): one copy, run at config load over the
-// working tree and by `check --base` against base's rules.
+// working tree, and by `check --base` and `run` against base's rules.
 import { QUARANTINE_CAP, QUARANTINE_TAG, type TestFileFacts } from './tiers.js';
 import { pathMatches } from './tree.js';
 
@@ -17,6 +17,47 @@ export function protectedUseProblems(entries: readonly FileFacts[], protectedPat
     if (pattern !== undefined) {
       problems.push(`${file}: carries the quarantine tag but never_quarantine protects it (${pattern}); fix the test instead`);
     }
+  }
+  return problems;
+}
+
+/**
+ * A quarantined test whose file's import graph reaches a `never_quarantine_from`
+ * glob (section 6, in `run` only). Only files with a quarantined test are walked.
+ */
+export async function importGraphProblems(
+  entries: readonly FileFacts[],
+  protectedGlobs: readonly string[],
+  keys: readonly string[],
+  deps: (file: string) => Promise<Set<string>>,
+): Promise<string[]> {
+  const problems: string[] = [];
+  if (protectedGlobs.length === 0) return problems;
+  for (const { file, facts } of entries) {
+    if (facts.quarantineUses === 0) continue;
+    const reached = [file, ...(await deps(file))].find((f) => protectedGlobs.some((g) => pathMatches(f, g)));
+    if (reached !== undefined) {
+      problems.push(`${file}: carries the quarantine tag but its import graph reaches ${reached}, which never_quarantine_from (${keys.join(', ')}) protects; fix the test instead`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Every refusal against one rules set (base's, for `check --base` and `run`):
+ * the glob, `module#EXPORT` and cap refusals, then the import-graph refusal.
+ * A graph that cannot be read refuses rather than skips, and only when a test is quarantined.
+ */
+export async function refusalsAgainst(
+  entries: readonly FileFacts[],
+  rules: { protectedPatterns: readonly string[]; neverQuarantineGlobs: readonly string[]; neverQuarantineFrom: readonly string[] },
+  deps: (file: string) => Promise<Set<string>>,
+): Promise<string[]> {
+  const problems = quarantineProblems(entries, rules.protectedPatterns);
+  try {
+    problems.push(...(await importGraphProblems(entries, rules.neverQuarantineGlobs, rules.neverQuarantineFrom, deps)));
+  } catch (err) {
+    problems.push(`quarantine: cannot read the import graph of a quarantined test (${(err as Error).message}); refusing`);
   }
   return problems;
 }

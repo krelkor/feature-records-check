@@ -2,7 +2,7 @@
 
 House test tiers for vitest. Every test file declares one tier, and the repo's `.agents/pipeline.yaml` holds a `test_tiers` section. The package holds the shared rules and code. Each repo supplies only its data: tier tags, signal names and never-quarantine globs.
 
-v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. Test selection (`plan`, `run`), `run-files`, `nightly-report` and `init` are not in v0.1.
+v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. `init` is not in v0.2.
 
 ## Install
 
@@ -10,9 +10,14 @@ Install it as a pnpm git dependency, pinned by tag:
 
 ```json
 "devDependencies": {
-  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.1.0&path:/packages/test-tiers"
+  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.2.0&path:/packages/test-tiers"
+},
+"scripts": {
+  "test": "test-tiers run --lane local"
 }
 ```
+
+From v0.2 the repo's `test` script is `test-tiers run --lane local`, so every caller that says `pnpm test` (rules-file gate rows, `commands.test`, docs, workers) is a blocking run: it gets the quarantine filter, the quarantine refusals against base's rules, and the lane's mode. `pnpm exec vitest run` stays available as a diagnostic and is never a gate. A repo bumps the tag in `package.json` and `pnpm-lock.yaml` in one change; the lockfile is an always path, so that change runs everything.
 
 `vitest` is a peer dependency (`>=4.1.0 <5`, because test tags need 4.1). Node 22.17 or later. The package ships compiled `dist/`, because Node does not run TypeScript under `node_modules`.
 
@@ -106,7 +111,103 @@ test-tiers check [--base <ref>]
 test-tiers tag --classify [--write] [<glob>...]
     Proposes a tier for every untagged test file from the signals (default glob: vitest's default include).
     Dry run unless --write, which inserts the tag line at the top of each file.
+test-tiers plan --base <sha> --lane local|ci [--out <plan.json>] [--format json|github]
+    The test plan for base...HEAD (the local lane adds uncommitted and untracked files). --format github
+    prints has_browser, everything and full_sweep as step outputs. An empty or all-zeros base plans everything.
+test-tiers run --lane local|ci [--plan <plan.json> | --base <sha>] [--json-out <file>] [--] [<vitest args>...]
+    One vitest run. With neither --plan nor --base, the base is `git merge-base HEAD origin/HEAD`, else
+    origin/main, else none (everything). Exits with vitest's own status.
+test-tiers run-files --report <out.json> -- <file>...
+    Runs exactly these files once (--retry=0, quarantined tests held out) and writes their normalized result.
+    The culprit finder's default runner.
+test-tiers nightly-report --vitest-json <file> [--quarantine-json <file>] --out test-tiers-nightly.json
+    Turns vitest's JSON report into the nightly artifact.
 ```
+
+### Plans
+
+`test_tiers` is read from the base commit, so a change cannot weaken its own selection. The plan is everything (`everything: true`, `full_sweep: true`) unless every step below passes; `reason` names the step that stopped it:
+
+| reason | when |
+|---|---|
+| `rules-missing`, `rules-invalid` | base (or, with no valid base rules, the working tree) has no valid `test_tiers` |
+| `refused-env:<VAR>` | a `refuse_selection_env` variable is set |
+| `mode-off` | the lane's mode is `off` |
+| `no-base` | the base is empty or all zeros (scheduled and manual CI runs, or a local run with no origin ref) |
+| `diff-failed`, `empty-diff` | `git diff` failed or found nothing |
+| `always-path:<file>` | a changed file is a generic always path (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, vitest and vite configs, `tsconfig*.json`, `.github/workflows/**`), matches `always_paths`, is in a `setupFiles`/`globalSetup` closure, or matches an `always_from` key's globs without being a test file |
+| `graph-error` | vitest's import graph could not be read |
+| `selected` | the plan below |
+
+A selected plan runs every tier not in the lane's `select` whole, and `fast` always whole. In a selected tier every file runs except an active `selected` entry that the change does not reach through its own import graph, a `spawns` closure, a `paths` glob, or (for an entry with `routes:`) a selected route, a `routes.pages` closure or a full sweep. Excluded files are named, so an unknown file still runs.
+
+Routes (`kind: next-app`): a route from `routes.from` is selected when its page's import closure holds a changed file. A change to a `full_sweep_paths` file, a layout closure, or a non-test file under `app_dir` that no page imports is a **full sweep**: every `routes:` entry runs, unscoped. The plan is **scoped** only when it is no full sweep and names routes.
+
+Plan JSON:
+
+```json
+{"repo":"app","base":"<sha>","head":"<sha>","lane":"ci","mode":"shadow","everything":false,"reason":"selected",
+ "excluded":["tests/slow.test.ts"],"full_sweep":false,"routes":["/cashflow"],"has_browser":true,
+ "tiers":{"fast":"whole","integration":"whole","browser":"selected"}}
+```
+
+### `run`
+
+- **Mode.** `off` runs everything. `shadow` runs the baseline (everything, routes never scoped) and scores what the plan would have missed. `on` runs the plan: `--exclude` for each excluded file, and `TEST_TIERS_ROUTES` (comma-joined) only for a scoped plan. In every other case `run` deletes `TEST_TIERS_ROUTES` from the child's environment, so an inherited value never scopes a run.
+- **Quarantine.** `run` adds `--tags-filter=!quarantine` unless the caller passed a `--tags-filter`. Before running, in every mode, it refuses a quarantined test that base's `never_quarantine` protects (globs and `module#EXPORT`), a sixth quarantined test, and a quarantined test whose file's import graph reaches a `never_quarantine_from` key's globs. A change therefore cannot loosen the protection and quarantine a protected test at once.
+- **Reporters and exit status.** `run` never passes `--reporter`; it sets `TEST_TIERS_JSON_OUT` (to `--json-out`, else a temp file) and the loader appends the `json` reporter to the repo's list. `run` exits with vitest's status, so a repo reporter that fails the run still fails it. A caller `--reporter` or `--outputFile` is refused. If vitest exits 0 but wrote no JSON report, `run` fails: the config does not spread `defineTierProjects(...)`, or keeps a `reporters` key of its own.
+- **Caller arguments** go to vitest after the plan's, with or without a leading `--`. A run with a positional file filter or `-t` is a **filtered run**: it keeps the quarantine filter and the refusals but writes no shadow record.
+- **Shadow record.** An unfiltered `shadow` run prints `[tiers-shadow] repo=… lane=… event=… reason=… head=… selected=… failed=… missed=… route_missed=… guard_missed=… unobserved=…`. In the `ci` lane it also writes `reports/test-tiers-shadow.json` with the same fields, `base`, and the files behind each count. `event` is `GITHUB_EVENT_NAME` in the ci lane and `local` otherwise. A **file miss** is a baseline failure in an excluded file. A **route miss** (scoped plans only) is a `routes: scoped` entry that failed on a route outside the plan, or failed without writing its route report. A **guard miss** is a miss on a file `never_quarantine` protects. Files the baseline did not run are `unobserved`, never evidence.
+- **Route report.** In `shadow` mode `run` sets `TEST_TIERS_ROUTE_REPORT` to a temp file. A `routes: scoped` test writes there a JSON array of the route ids that failed. A route test treats an absent or empty `TEST_TIERS_ROUTES` as "every route".
+
+### The normalized report
+
+`run-files` and `nightly-report` write:
+
+```json
+{"repo":"app","head":"<sha>","tests":[
+  {"file":"tests/a.test.ts","name":"","status":"failed"},
+  {"file":"tests/a.test.ts","name":"group adds","status":"skipped"}],
+ "quarantine":{"passed":0,"failed":1}}
+```
+
+`name` is vitest's full name (describe chain and title). Every file gets one file-level entry (`name: ""`) with the file's own status, so a file that fails at import, at top level or in a hook is `failed` even with no failed test. `status` is `passed`, `failed` or `skipped` (vitest's `pending`, `todo` and `disabled` are `skipped`). `quarantine` holds the counts from `--quarantine-json`; it is left out, with a warning, when that report is missing. `run-files` writes no `quarantine`. `repo` is `GITHUB_REPOSITORY`'s name in CI, else the origin URL's last segment.
+
+### CI steps
+
+Every event, after install, replacing the plain test step (off a pull request the base is empty, so the plan is everything):
+
+```yaml
+      - name: Test plan
+        id: plan
+        run: pnpm exec test-tiers plan --lane ci --base "${{ github.event.pull_request.base.sha }}" --out reports/test-tiers-plan.json --format github >> "$GITHUB_OUTPUT"
+      - name: Test
+        run: pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json
+      - name: Upload shadow result
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with: { name: test-tiers-shadow, path: reports/test-tiers-shadow.json, if-no-files-found: ignore }
+```
+
+Nightly only:
+
+```yaml
+      - name: Quarantined tests (non-blocking)
+        if: always() && github.event_name == 'schedule'
+        continue-on-error: true
+        env: { TEST_TIERS_JSON_OUT: reports/quarantine.json }
+        run: pnpm exec vitest run --tags-filter=quarantine --retry=2
+      - name: Nightly report
+        if: always() && github.event_name == 'schedule'
+        run: pnpm exec test-tiers nightly-report --vitest-json reports/vitest.json --quarantine-json reports/quarantine.json --out reports/test-tiers-nightly.json
+      - name: Upload nightly report
+        if: always() && github.event_name == 'schedule'
+        uses: actions/upload-artifact@v4
+        with: { name: test-tiers-nightly, path: reports/test-tiers-nightly.json }
+```
+
+No step passes `TEST_TIERS_ROUTES`, `--tags-filter='!quarantine'`, `--reporter` or `--outputFile`: `run` owns them.
 
 ## Development
 
