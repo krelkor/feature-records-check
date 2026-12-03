@@ -7,7 +7,7 @@ interface ConfigResult {
     exclude?: string[];
     moved: string[];
 }
-/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude` and `reporters` into the call. */
+/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude`, `reporters` and `sequence` into the call. */
 export declare function addLoader(src: string, file: string, packageName: string): ConfigResult | {
     refusal: string;
 };

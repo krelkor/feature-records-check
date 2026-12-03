@@ -20,6 +20,8 @@ const GUARD_GLOBS = ['tests/guards/**', 'tests/gates/**', '**/*.guard.test.*'];
 const CONFIG_FILES = ['vitest.config', 'vite.config'].flatMap((name) => ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'].map((ext) => name + ext));
 /** Test keys the loader returns; init never overwrites a repo's own. */
 const LOADER_KEYS = ['projects', 'workspace', 'tags', 'strictTags'];
+// The config's own `test` keys init moves into the call, so the spread does not replace them.
+const MOVED_KEYS = ['include', 'exclude', 'reporters', 'sequence'];
 /** A CI step that runs the suite: `pnpm test` (or npm/yarn) or vitest itself, with any trailing arguments. */
 const TEST_RUN = /^(?:(?:pnpm|npm|yarn)(?:\s+run)?\s+test|(?:pnpm\s+(?:exec\s+)?|npx\s+)?vitest(?:\s+run)?)(?=\s|$)(.*)$/;
 
@@ -54,7 +56,7 @@ interface ConfigResult {
 
 const fail = (message: string): { refusal: string } => ({ refusal: message });
 
-/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude` and `reporters` into the call. */
+/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude`, `reporters` and `sequence` into the call. */
 export function addLoader(src: string, file: string, packageName: string): ConfigResult | { refusal: string } {
   let masked = maskSource(src);
   if (/(?<![\w$])defineTierProjects\b/.test(masked)) return fail(`${file}: already calls defineTierProjects`);
@@ -81,7 +83,7 @@ export function addLoader(src: string, file: string, packageName: string): Confi
     const clash = entries.find((e) => e.key && LOADER_KEYS.includes(e.key));
     if (clash) return fail(`${file}: test.${clash.key} is already set; init will not overwrite it`);
     const removals: [number, number][] = [];
-    for (const e of entries.filter((x) => x.key === 'include' || x.key === 'exclude' || x.key === 'reporters')) {
+    for (const e of entries.filter((x) => x.key && MOVED_KEYS.includes(x.key))) {
       const keyPos = e.start + masked.slice(e.start).search(/\S/);
       // A comment that ends the previous entry's line stays there; the comments above this key move with it.
       const nl = src.indexOf('\n', e.start);
