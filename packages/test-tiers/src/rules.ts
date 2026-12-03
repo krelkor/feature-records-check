@@ -8,7 +8,7 @@ import type { Tree } from './tree.js';
 export function loadTestTiers(tree: Tree): Checked {
   const where = `${tree.label}/${RULES_FILE}`;
   const text = tree.read(RULES_FILE);
-  if (text === undefined) return { problems: [`${where}: not found; the test-tiers loader requires the rules file with a test_tiers section`] };
+  if (text === undefined) return { problems: [`${where}: not found; the test-tiers loader requires the rules file with a test_tiers section`], missing: true };
   let rules: unknown;
   try {
     rules = parse(text);
@@ -17,7 +17,7 @@ export function loadTestTiers(tree: Tree): Checked {
   }
   if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return { problems: [`${where}: not a YAML mapping`] };
   const record = rules as Record<string, unknown>;
-  if (!('test_tiers' in record)) return { problems: [`${where}: test_tiers: missing; the test-tiers loader requires this section`] };
+  if (!('test_tiers' in record)) return { problems: [`${where}: test_tiers: missing; the test-tiers loader requires this section`], missing: true };
   const checked = checkTestTiers(record.test_tiers, tree, record);
   return { ...checked, problems: checked.problems.map((p) => `${where}: ${p}`) };
 }

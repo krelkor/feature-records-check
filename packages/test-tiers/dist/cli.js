@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// The `test-tiers` command. v0.1 carries `check` and `tag --classify`.
-import { relative, sep } from 'node:path';
+// The `test-tiers` command: `check`, `tag --classify` (v0.1), and `plan`, `run`,
+// `run-files`, `nightly-report` (v0.2, in commands.ts).
 import { writeFileSync } from 'node:fs';
+import { nightlyReportCommand, planCommand, runCommand, runFilesCommand } from './commands.js';
 import { checkTestFiles } from './file-checks.js';
-import { quarantineProblems } from './quarantine.js';
+import { refusalsAgainst } from './quarantine.js';
 import { loadTestTiers } from './rules.js';
+import { openSession } from './session.js';
 import { classify, signalsFor, testFileFacts, tierTag } from './tiers.js';
 import { commitTree, workingTree } from './tree.js';
 const USAGE = `usage:
@@ -13,30 +15,23 @@ const USAGE = `usage:
                                            quarantine refusals (against <ref>'s rules when given)
   test-tiers tag --classify [--write] [<glob>...]
                                            propose a tier for every untagged test file from the signals;
-                                           dry run unless --write. Default glob: vitest's default include`;
+                                           dry run unless --write. Default glob: vitest's default include
+  test-tiers plan --base <sha> --lane local|ci [--out <plan.json>] [--format json|github]
+                                           the test plan for the diff base...HEAD; an empty base plans everything
+  test-tiers run --lane local|ci [--plan <plan.json> | --base <sha>] [--json-out <file>] [--] [<vitest args>...]
+                                           one vitest run under the lane's mode; with neither --plan nor --base
+                                           the base is the merge-base with origin's default branch; exits with
+                                           vitest's status
+  test-tiers run-files --report <out.json> -- <file>...
+                                           run exactly these files once and write the normalized result
+  test-tiers nightly-report --vitest-json <file> [--quarantine-json <file>] --out <file>
+                                           turn vitest's JSON report into test-tiers-nightly.json`;
 /** vitest's default `include` (4.1.x `defaultInclude`). */
 const DEFAULT_INCLUDE = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
 function fail(lines) {
     for (const line of lines)
         console.error(line);
     return 1;
-}
-/** The test files the repo's vitest config resolves, loading it (and so running the config-load checks). */
-async function configTestFiles(root) {
-    const { createVitest } = await import('vitest/node');
-    let vitest;
-    try {
-        vitest = await createVitest('test', { root, run: true, watch: false }, {}, {});
-        const specs = await vitest.globTestSpecifications();
-        const files = [...new Set(specs.map((s) => relative(root, s.moduleId).split(sep).join('/')))].sort();
-        return { files, problems: [] };
-    }
-    catch (err) {
-        return { problems: [`vitest config failed to load: ${err.message}`] };
-    }
-    finally {
-        await vitest?.close();
-    }
 }
 async function check(args) {
     let base;
@@ -51,33 +46,45 @@ async function check(args) {
     const problems = [];
     const head = loadTestTiers(tree);
     problems.push(...head.problems);
-    const loaded = await configTestFiles(root);
-    problems.push(...loaded.problems);
-    // The same per-file checks over the files the config resolves, so a config that
-    // does not call defineTierProjects cannot pass `check`.
-    if (head.resolved && loaded.files)
-        problems.push(...checkTestFiles(tree, loaded.files, head.resolved).problems);
-    if (base !== undefined) {
-        let baseTree;
-        try {
-            baseTree = commitTree(root, base);
-        }
-        catch {
-            return fail([...problems, `test-tiers check: --base ${base} does not resolve to a commit`]);
-        }
-        const baseRules = loadTestTiers(baseTree);
-        problems.push(...baseRules.problems);
-        if (baseRules.resolved && loaded.files) {
-            // A PR cannot loosen the protection and quarantine a protected test in the same change.
-            const entries = loaded.files.map((file) => ({ file, facts: testFileFacts(tree.read(file) ?? '') }));
-            problems.push(...quarantineProblems(entries, baseRules.resolved.protectedPatterns).map((p) => `${p} (against ${base}'s test_tiers)`));
-        }
+    // Loading the repo's vitest config runs the config-load checks.
+    let session;
+    try {
+        session = await openSession(root);
     }
-    const unique = [...new Set(problems)];
-    if (unique.length)
-        return fail(unique);
-    console.log(`test-tiers check: ok (${loaded.files?.length ?? 0} test files${base ? `, refusals against ${base}` : ''})`);
-    return 0;
+    catch (err) {
+        problems.push(`vitest config failed to load: ${err.message}`);
+    }
+    try {
+        const files = session?.testFiles;
+        // The same per-file checks over the files the config resolves, so a config that
+        // does not call defineTierProjects cannot pass `check`.
+        if (head.resolved && files)
+            problems.push(...checkTestFiles(tree, files, head.resolved).problems);
+        if (base !== undefined) {
+            let baseTree;
+            try {
+                baseTree = commitTree(root, base);
+            }
+            catch {
+                return fail([...problems, `test-tiers check: --base ${base} does not resolve to a commit`]);
+            }
+            const baseRules = loadTestTiers(baseTree);
+            problems.push(...baseRules.problems);
+            if (baseRules.resolved && session) {
+                // A PR cannot loosen the protection and quarantine a protected test in the same change.
+                const entries = session.testFiles.map((file) => ({ file, facts: testFileFacts(tree.read(file) ?? '') }));
+                problems.push(...(await refusalsAgainst(entries, baseRules.resolved, session.deps)).map((p) => `${p} (against ${base}'s test_tiers)`));
+            }
+        }
+        const unique = [...new Set(problems)];
+        if (unique.length)
+            return fail(unique);
+        console.log(`test-tiers check: ok (${files?.length ?? 0} test files${base ? `, refusals against ${base}` : ''})`);
+        return 0;
+    }
+    finally {
+        await session?.close();
+    }
 }
 function tag(args) {
     let classifyFlag = false;
@@ -123,6 +130,14 @@ async function main(argv) {
         return check(rest);
     if (command === 'tag')
         return tag(rest);
+    if (command === 'plan')
+        return planCommand(rest);
+    if (command === 'run')
+        return runCommand(rest);
+    if (command === 'run-files')
+        return runFilesCommand(rest);
+    if (command === 'nightly-report')
+        return nightlyReportCommand(rest);
     if (command === '--help' || command === '-h' || command === 'help') {
         console.log(USAGE);
         return 0;

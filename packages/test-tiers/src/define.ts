@@ -33,7 +33,7 @@ export interface TierProjects {
 export const JSON_OUT_ENV = 'TEST_TIERS_JSON_OUT';
 
 /** Escape glob syntax so a file path such as `src/app/(app)/[id]/x.test.ts` matches only itself. */
-const literalGlob = (file: string) => file.replace(/[()[\]{}*?!+@]/g, '\\$&');
+export const literalGlob = (file: string) => file.replace(/[()[\]{}*?!+@]/g, '\\$&');
 
 /**
  * The repo's reporters plus vitest's `json` reporter when TEST_TIERS_JSON_OUT is

@@ -67,7 +67,8 @@ export function fixture(files: Record<string, string>): string {
 
 function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) if (!/^(VITEST|TEST_TIERS_|NODE_OPTIONS$)/.test(k)) env[k] = v;
+  // GITHUB_* would change the repo name, event and default reporters inside fixtures when the suite runs in CI.
+  for (const [k, v] of Object.entries(process.env)) if (!/^(VITEST|TEST_TIERS_|GITHUB_|NODE_OPTIONS$)/.test(k)) env[k] = v;
   return { ...env, NO_COLOR: '1', ...extra };
 }
 
@@ -76,8 +77,23 @@ export function vitest(dir: string, args: string[], env: Record<string, string> 
   return spawnSync(VITEST, [args[0] ?? 'run', '--root', dir, ...args.slice(1)], { cwd: tmpdir(), env: cleanEnv(env), encoding: 'utf8' });
 }
 
-export function cli(dir: string, args: string[]): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: cleanEnv({}), encoding: 'utf8' });
+export function cli(dir: string, args: string[], env: Record<string, string> = {}): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: cleanEnv(env), encoding: 'utf8' });
+}
+
+/** A command (such as `pnpm test`) in the fixture, with node_modules/.bin/test-tiers on PATH as a consumer has it. */
+export function sh(dir: string, command: string, args: string[], env: Record<string, string> = {}): SpawnSyncReturns<string> {
+  const bin = join(dir, 'node_modules', '.bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'test-tiers'), `#!/bin/sh\nexec "${process.execPath}" "${CLI}" "$@"\n`, { mode: 0o755 });
+  const base = cleanEnv(env);
+  return spawnSync(command, args, { cwd: dir, env: { ...base, PATH: `${bin}:${base.PATH ?? ''}` }, encoding: 'utf8' });
+}
+
+export function commit(dir: string, message: string): string {
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', message]);
+  return git(dir, ['rev-parse', 'HEAD']).trim();
 }
 
 export function git(dir: string, args: string[]): string {

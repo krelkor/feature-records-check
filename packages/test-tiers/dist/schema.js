@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { readExportList } from './export-literal.js';
 import { protectedUseProblems } from './quarantine.js';
+import { pageGlob, pageSegments, routeMatches, trimAppDir } from './routes.js';
 import { TIERS, testFileFacts, tierOfTag } from './tiers.js';
 import { workingTree } from './tree.js';
 const globs = z.array(z.string().min(1));
@@ -59,31 +60,21 @@ function resolveKeys(field, given, defaults, rules, problems) {
             problems.push(`${KEY}.${field}: names ${k}, which is not a key of the rules file`);
     return given;
 }
-/** Route of a Next.js App Router page by folder convention, as segments: groups `(x)` and slots `@x` drop out. */
-function pageSegments(appDir, pageFile) {
-    return pageFile
-        .slice(appDir.length + 1)
-        .split('/')
-        .slice(0, -1)
-        .filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith('@'));
-}
-function routeMatches(route, segments) {
-    const want = route.split('/').filter(Boolean);
-    const walk = (i, j) => {
-        if (j === segments.length)
-            return i === want.length;
-        const seg = segments[j];
-        if (/^\[\[\.\.\..+\]\]$/.test(seg))
-            return true;
-        if (/^\[\.\.\..+\]$/.test(seg))
-            return i < want.length;
-        if (i === want.length)
-            return false;
-        if (/^\[.+\]$/.test(seg) || seg === want[i])
-            return walk(i + 1, j + 1);
-        return false;
-    };
-    return walk(0, 0);
+/**
+ * The path globs a rules-file key holds, whatever its shape: a glob list
+ * (`number_changing: [src/queries/**]`), or entries carrying `paths`
+ * (`touches: { ledger: { paths: [...] } }`). Other fields are not paths.
+ */
+export function keyGlobs(value) {
+    if (typeof value === 'string')
+        return [value];
+    if (Array.isArray(value))
+        return value.flatMap(keyGlobs);
+    if (value && typeof value === 'object') {
+        const record = value;
+        return 'paths' in record ? keyGlobs(record.paths) : Object.values(record).flatMap(keyGlobs);
+    }
+    return [];
 }
 /**
  * Validate a `test_tiers` value against one tree. `rules` is the whole parsed
@@ -124,8 +115,8 @@ export function checkTestTiers(value, tree, rules) {
         const from = readExportList(tree, t.routes.from);
         if (!from.ok)
             problems.push(`${KEY}.routes.from: ${from.error}`);
-        const appDir = t.routes.app_dir.replace(/\/+$/, '');
-        const pages = tree.glob(`${appDir}/**/page.{tsx,ts,jsx,js,mdx}`).map((p) => pageSegments(appDir, p));
+        const appDir = trimAppDir(t.routes.app_dir);
+        const pages = tree.glob(pageGlob(appDir)).map((p) => pageSegments(appDir, p));
         if (pages.length === 0)
             problems.push(`${KEY}.routes.app_dir: ${appDir} holds no page files`);
         for (const route of t.routes.pages) {
@@ -153,7 +144,10 @@ export function checkTestTiers(value, tree, rules) {
         if (!words.includes(placeholder))
             problems.push(`${KEY}.commands.run_files: must contain ${placeholder} as a whole word`);
     }
-    return problems.length ? { problems } : { problems, resolved: { testTiers: t, alwaysFrom, neverQuarantineFrom, protectedPatterns } };
+    const globsOf = (keys) => [...new Set(keys.flatMap((k) => keyGlobs(rules[k])))];
+    return problems.length
+        ? { problems }
+        : { problems, resolved: { testTiers: t, alwaysFrom, neverQuarantineFrom, protectedPatterns, alwaysGlobs: globsOf(alwaysFrom), neverQuarantineGlobs: globsOf(neverQuarantineFrom) } };
 }
 /**
  * Validate a repo's `test_tiers` section. Returns one line per problem, each

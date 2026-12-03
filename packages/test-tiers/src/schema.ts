@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { readExportList } from './export-literal.js';
 import { protectedUseProblems } from './quarantine.js';
+import { pageGlob, pageSegments, routeMatches, trimAppDir } from './routes.js';
 import { TIERS, testFileFacts, tierOfTag } from './tiers.js';
 import { type Tree, workingTree } from './tree.js';
 
@@ -62,9 +63,14 @@ export interface ResolvedTestTiers {
   neverQuarantineFrom: string[];
   /** never_quarantine globs plus the files every module#EXPORT entry names. */
   protectedPatterns: string[];
+  /** The globs the `alwaysFrom` keys hold (section 4, derived always set). */
+  alwaysGlobs: string[];
+  /** The globs the `neverQuarantineFrom` keys hold (section 6, import-graph refusal). */
+  neverQuarantineGlobs: string[];
 }
 
-export type Checked = { problems: string[]; resolved?: ResolvedTestTiers };
+/** `missing` marks a tree with no rules file or no `test_tiers` section (plan reason `rules-missing`). */
+export type Checked = { problems: string[]; resolved?: ResolvedTestTiers; missing?: true };
 
 const KEY = 'test_tiers';
 
@@ -80,27 +86,19 @@ function resolveKeys(field: string, given: string[] | undefined, defaults: reado
   return given;
 }
 
-/** Route of a Next.js App Router page by folder convention, as segments: groups `(x)` and slots `@x` drop out. */
-function pageSegments(appDir: string, pageFile: string): string[] {
-  return pageFile
-    .slice(appDir.length + 1)
-    .split('/')
-    .slice(0, -1)
-    .filter((s) => !/^\(.*\)$/.test(s) && !s.startsWith('@'));
-}
-
-function routeMatches(route: string, segments: string[]): boolean {
-  const want = route.split('/').filter(Boolean);
-  const walk = (i: number, j: number): boolean => {
-    if (j === segments.length) return i === want.length;
-    const seg = segments[j]!;
-    if (/^\[\[\.\.\..+\]\]$/.test(seg)) return true;
-    if (/^\[\.\.\..+\]$/.test(seg)) return i < want.length;
-    if (i === want.length) return false;
-    if (/^\[.+\]$/.test(seg) || seg === want[i]) return walk(i + 1, j + 1);
-    return false;
-  };
-  return walk(0, 0);
+/**
+ * The path globs a rules-file key holds, whatever its shape: a glob list
+ * (`number_changing: [src/queries/**]`), or entries carrying `paths`
+ * (`touches: { ledger: { paths: [...] } }`). Other fields are not paths.
+ */
+export function keyGlobs(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(keyGlobs);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return 'paths' in record ? keyGlobs(record.paths) : Object.values(record).flatMap(keyGlobs);
+  }
+  return [];
 }
 
 /**
@@ -138,8 +136,8 @@ export function checkTestTiers(value: unknown, tree: Tree, rules: Record<string,
   if (t.routes) {
     const from = readExportList(tree, t.routes.from);
     if (!from.ok) problems.push(`${KEY}.routes.from: ${from.error}`);
-    const appDir = t.routes.app_dir.replace(/\/+$/, '');
-    const pages = tree.glob(`${appDir}/**/page.{tsx,ts,jsx,js,mdx}`).map((p) => pageSegments(appDir, p));
+    const appDir = trimAppDir(t.routes.app_dir);
+    const pages = tree.glob(pageGlob(appDir)).map((p) => pageSegments(appDir, p));
     if (pages.length === 0) problems.push(`${KEY}.routes.app_dir: ${appDir} holds no page files`);
     for (const route of t.routes.pages) {
       if (!pages.some((segs) => routeMatches(route, segs))) problems.push(`${KEY}.routes.pages: ${route} is not a page under ${appDir}`);
@@ -165,7 +163,10 @@ export function checkTestTiers(value: unknown, tree: Tree, rules: Record<string,
     if (!words.includes(placeholder)) problems.push(`${KEY}.commands.run_files: must contain ${placeholder} as a whole word`);
   }
 
-  return problems.length ? { problems } : { problems, resolved: { testTiers: t, alwaysFrom, neverQuarantineFrom, protectedPatterns } };
+  const globsOf = (keys: string[]) => [...new Set(keys.flatMap((k) => keyGlobs(rules[k])))];
+  return problems.length
+    ? { problems }
+    : { problems, resolved: { testTiers: t, alwaysFrom, neverQuarantineFrom, protectedPatterns, alwaysGlobs: globsOf(alwaysFrom), neverQuarantineGlobs: globsOf(neverQuarantineFrom) } };
 }
 
 /**

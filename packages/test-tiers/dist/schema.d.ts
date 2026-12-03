@@ -68,11 +68,23 @@ export interface ResolvedTestTiers {
     neverQuarantineFrom: string[];
     /** never_quarantine globs plus the files every module#EXPORT entry names. */
     protectedPatterns: string[];
+    /** The globs the `alwaysFrom` keys hold (section 4, derived always set). */
+    alwaysGlobs: string[];
+    /** The globs the `neverQuarantineFrom` keys hold (section 6, import-graph refusal). */
+    neverQuarantineGlobs: string[];
 }
+/** `missing` marks a tree with no rules file or no `test_tiers` section (plan reason `rules-missing`). */
 export type Checked = {
     problems: string[];
     resolved?: ResolvedTestTiers;
+    missing?: true;
 };
+/**
+ * The path globs a rules-file key holds, whatever its shape: a glob list
+ * (`number_changing: [src/queries/**]`), or entries carrying `paths`
+ * (`touches: { ledger: { paths: [...] } }`). Other fields are not paths.
+ */
+export declare function keyGlobs(value: unknown): string[];
 /**
  * Validate a `test_tiers` value against one tree. `rules` is the whole parsed
  * rules file (for `always_from` and `never_quarantine_from` keys).
