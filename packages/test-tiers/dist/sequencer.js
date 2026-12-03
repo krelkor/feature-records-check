@@ -3,9 +3,19 @@
 // every tier-browser file runs first and every tier-integration file last. This keeps
 // BaseSequencer's order (vitest 4.1 coverage chunk, BaseSequencer.sort) without the
 // project-name step, so adopting tiers does not change which files run together.
+// vitest/node is imported only when vitest shards: the package root must load no
+// vitest runtime (a CommonJS script under tsx requires it, and tsx cannot load vitest/node).
 import { relative } from 'node:path';
-import { BaseSequencer } from 'vitest/node';
-export class TierSequencer extends BaseSequencer {
+export class TierSequencer {
+    ctx;
+    constructor(ctx) {
+        this.ctx = ctx;
+    }
+    /** vitest's own sharding (BaseSequencer.shard): tier projects change only the order. */
+    async shard(files) {
+        const { BaseSequencer } = await import('vitest/node');
+        return new BaseSequencer(this.ctx).shard(files);
+    }
     async sort(files) {
         const { cache, config } = this.ctx;
         const key = (spec) => `${spec.project.name}:${relative(config.root, spec.moduleId)}`;
