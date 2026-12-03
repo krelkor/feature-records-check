@@ -1,6 +1,6 @@
 {
   "name": "@krelkor/test-tiers",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "House test tiers for vitest: one tier tag per test file, the test_tiers rules-file schema, the config-load checks, the test planner and the blocking test run.",
   "license": "MIT",
   "type": "module",

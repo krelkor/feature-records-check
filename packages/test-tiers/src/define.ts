@@ -6,7 +6,7 @@ import type { TestProjectInlineConfiguration, TestTagDefinition, TestUserConfig 
 import { checkTestFiles } from './file-checks.js';
 import { loadTestTiers } from './rules.js';
 import { QUARANTINE_TAG, type Tier, TIERS, tierTag } from './tiers.js';
-import { workingTree } from './tree.js';
+import { type Exclude, workingTree } from './tree.js';
 
 type Reporters = NonNullable<TestUserConfig['reporters']>;
 type ProjectTestConfig = NonNullable<TestProjectInlineConfiguration['test']>;
@@ -16,6 +16,11 @@ export interface TierProjectsOptions {
   root: string;
   /** Test file globs, relative to `root`. */
   include: string | readonly string[];
+  /**
+   * Globs, relative to `root`, that test discovery drops before any check: an excluded
+   * file is neither validated nor a project member. Default: vitest's `configDefaults.exclude`.
+   */
+  exclude?: Exclude;
   /** Per-tier vitest test options, e.g. `{ integration: { fileParallelism: false } }`. */
   overrides?: Partial<Record<Tier, ProjectTestConfig>>;
   /** The repo's own reporters. Default: vitest's default list. */
@@ -51,7 +56,7 @@ export function defineTierProjects(options: TierProjectsOptions): TierProjects {
   if (typeof options?.root !== 'string' || !isAbsolute(options.root)) {
     throw new Error('test-tiers: defineTierProjects needs `root`, the config\'s own directory as an absolute path (pass import.meta.dirname)');
   }
-  const tree = workingTree(options.root);
+  const tree = workingTree(options.root, options.exclude);
   const rules = loadTestTiers(tree);
   const problems = [...rules.problems];
   let byTier: Record<Tier, string[]> = { fast: [], integration: [], browser: [] };

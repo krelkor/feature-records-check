@@ -180,3 +180,37 @@ describe('signals', () => {
     expect(output(vitest(dir, ['run']))).toContain('a Playwright or Chromium import, which signals tier-browser');
   });
 });
+
+describe('exclude', () => {
+  // A killed mutation run can leave a second copy of the suite inside the repo.
+  const UNTAGGED = "import { it } from 'vitest';\nit('x', () => {});\n";
+  const stray = {
+    'stryker-tmp/a/tests/unit.test.ts': fast('stray'),
+    'stryker-tmp/a/tests/untagged.test.ts': UNTAGGED,
+    'reports/b/guards/money.test.ts': quarantined(),
+  };
+  const rules = RULES.replace('never_quarantine: ["tests/guards/**"]', 'never_quarantine: ["**/guards/**"]');
+  const config = (exclude?: string) =>
+    VITEST_CONFIG.replace("include: ['tests/**/*.test.ts']", `include: ['**/*.test.ts']${exclude === undefined ? '' : `, exclude: ${exclude}`}`);
+
+  it('drops tagged, untagged and protected-quarantined copies under excluded dirs before validation and membership', () => {
+    const dir = repo({ '.agents/pipeline.yaml': rules, 'vitest.config.ts': config("['**/node_modules/**', 'stryker-tmp/**', 'reports/**']"), 'tests/unit.test.ts': fast(), ...stray });
+    expect(listed(dir)).toEqual({ 'tests/unit.test.ts': 'tier-fast' });
+    const r = vitest(dir, ['run']);
+    expect(r.status, output(r)).toBe(0);
+  });
+
+  it('still validates a file outside the exclusions (a single glob string)', () => {
+    const dir = repo({ 'vitest.config.ts': config("'stryker-tmp/**'"), 'tests/unit.test.ts': fast(), 'tests/untagged.test.ts': UNTAGGED, 'stryker-tmp/a/tests/untagged.test.ts': UNTAGGED });
+    const out = output(vitest(dir, ['run']));
+    expect(out).toContain('tests/untagged.test.ts: no tier tag');
+    expect(out).not.toContain('stryker-tmp/');
+  });
+
+  it("defaults to vitest's configDefaults.exclude, which does not cover a stray copy", () => {
+    const dir = repo({ 'vitest.config.ts': config(), 'tests/unit.test.ts': fast(), ...stray });
+    expect(output(vitest(dir, ['run']))).toContain('stryker-tmp/a/tests/untagged.test.ts: no tier tag');
+    const guarded = repo({ '.agents/pipeline.yaml': rules, 'vitest.config.ts': config(), 'tests/unit.test.ts': fast(), ...stray });
+    expect(output(vitest(guarded, ['run']))).toContain('reports/b/guards/money.test.ts: carries the quarantine tag but never_quarantine protects it');
+  });
+});

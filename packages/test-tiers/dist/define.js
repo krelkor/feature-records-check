@@ -26,7 +26,7 @@ export function defineTierProjects(options) {
     if (typeof options?.root !== 'string' || !isAbsolute(options.root)) {
         throw new Error('test-tiers: defineTierProjects needs `root`, the config\'s own directory as an absolute path (pass import.meta.dirname)');
     }
-    const tree = workingTree(options.root);
+    const tree = workingTree(options.root, options.exclude);
     const rules = loadTestTiers(tree);
     const problems = [...rules.problems];
     let byTier = { fast: [], integration: [], browser: [] };

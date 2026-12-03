@@ -1,5 +1,6 @@
 import type { TestProjectInlineConfiguration, TestTagDefinition, TestUserConfig } from 'vitest/config';
 import { type Tier } from './tiers.js';
+import { type Exclude } from './tree.js';
 type Reporters = NonNullable<TestUserConfig['reporters']>;
 type ProjectTestConfig = NonNullable<TestProjectInlineConfiguration['test']>;
 export interface TierProjectsOptions {
@@ -7,6 +8,11 @@ export interface TierProjectsOptions {
     root: string;
     /** Test file globs, relative to `root`. */
     include: string | readonly string[];
+    /**
+     * Globs, relative to `root`, that test discovery drops before any check: an excluded
+     * file is neither validated nor a project member. Default: vitest's `configDefaults.exclude`.
+     */
+    exclude?: Exclude;
     /** Per-tier vitest test options, e.g. `{ integration: { fileParallelism: false } }`. */
     overrides?: Partial<Record<Tier, ProjectTestConfig>>;
     /** The repo's own reporters. Default: vitest's default list. */
