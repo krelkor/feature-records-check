@@ -153,6 +153,29 @@ export default defineConfig({
     expect(existsSync(out)).toBe(true);
   });
 
+  it('moves exclude into the call and discovers test files with it, so a stray copy seeds nothing and joins no tier', () => {
+    const config = `import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    include: ['**/*.test.ts'],
+    exclude: ['**/node_modules/**', 'stryker-tmp/**'],
+  },
+});
+`;
+    const dir = repo({ 'vitest.config.ts': config, 'tests/unit.test.ts': untagged(fast()), 'stryker-tmp/src/money.guard.test.ts': untagged(fast()) });
+    const r = cli(dir, ['init']);
+    expect(r.status, output(r)).toBe(0);
+    expect(r.stdout).toContain('moved include and exclude into it');
+    expect(r.stdout).toContain('1 untagged of 1 test files');
+    expect(read(dir, 'vitest.config.ts')).toContain(`    ...defineTierProjects({
+      root: import.meta.dirname, // the config's own directory, never process.cwd()
+      include: ['**/*.test.ts'],
+      exclude: ['**/node_modules/**', 'stryker-tmp/**'],
+    }),`);
+    expect(read(dir, '.agents/pipeline.yaml')).toContain('  never_quarantine: []\n');
+    expect(tagAndList(dir)).toEqual({ 'tests/unit.test.ts': 'tier-fast' });
+  });
+
   it('refuses, writing nothing, when test_tiers, test.projects or the loader is already there', () => {
     const cases: Record<string, string>[] = [
       { 'vitest.config.ts': CONFIG, '.agents/pipeline.yaml': 'test_tiers:\n  version: 1\n' },

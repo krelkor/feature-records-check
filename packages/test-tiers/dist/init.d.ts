@@ -3,9 +3,11 @@ interface ConfigResult {
     text: string;
     /** Test globs read from the moved `include` literal, or undefined when it is not a literal. */
     include?: string[];
+    /** Exclude globs read from the moved `exclude` literal, or undefined when there is none or it is not a literal. */
+    exclude?: string[];
     moved: string[];
 }
-/** Add `...defineTierProjects({...})` to the config source, moving its `include` and `reporters` into the call. */
+/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude` and `reporters` into the call. */
 export declare function addLoader(src: string, file: string, packageName: string): ConfigResult | {
     refusal: string;
 };

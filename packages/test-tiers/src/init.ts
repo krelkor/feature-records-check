@@ -47,12 +47,14 @@ interface ConfigResult {
   text: string;
   /** Test globs read from the moved `include` literal, or undefined when it is not a literal. */
   include?: string[];
+  /** Exclude globs read from the moved `exclude` literal, or undefined when there is none or it is not a literal. */
+  exclude?: string[];
   moved: string[];
 }
 
 const fail = (message: string): { refusal: string } => ({ refusal: message });
 
-/** Add `...defineTierProjects({...})` to the config source, moving its `include` and `reporters` into the call. */
+/** Add `...defineTierProjects({...})` to the config source, moving its `include`, `exclude` and `reporters` into the call. */
 export function addLoader(src: string, file: string, packageName: string): ConfigResult | { refusal: string } {
   let masked = maskSource(src);
   if (/(?<![\w$])defineTierProjects\b/.test(masked)) return fail(`${file}: already calls defineTierProjects`);
@@ -71,6 +73,7 @@ export function addLoader(src: string, file: string, packageName: string): Confi
   let text = src;
   const moved: { key: string; text: string }[] = [];
   let include: string[] | undefined = DEFAULT_INCLUDE;
+  let exclude: string[] | undefined;
   if (keys.length === 1) {
     const braces = testObject(masked);
     if (!braces || braces[1] < 0) return fail(`${file}: \`test\` is not an object literal; add the loader by hand (README, "The loader")`);
@@ -78,17 +81,19 @@ export function addLoader(src: string, file: string, packageName: string): Confi
     const clash = entries.find((e) => e.key && LOADER_KEYS.includes(e.key));
     if (clash) return fail(`${file}: test.${clash.key} is already set; init will not overwrite it`);
     const removals: [number, number][] = [];
-    for (const e of entries.filter((x) => x.key === 'include' || x.key === 'reporters')) {
+    for (const e of entries.filter((x) => x.key === 'include' || x.key === 'exclude' || x.key === 'reporters')) {
       const keyPos = e.start + masked.slice(e.start).search(/\S/);
       // A comment that ends the previous entry's line stays there; the comments above this key move with it.
       const nl = src.indexOf('\n', e.start);
       const from = nl >= 0 && nl < keyPos ? nl : e.start;
       moved.push({ key: e.key!, text: src.slice(from, e.end).replace(/^\n/, '').trimEnd() });
       removals.push([from, src[e.end] === ',' ? e.end + 1 : e.end]);
-      if (e.key === 'include') {
+      if (e.key === 'include' || e.key === 'exclude') {
         const colon = masked.indexOf(':', keyPos);
         const value = colon >= 0 && colon < e.end ? parseLiteral(src.slice(colon + 1, e.end)) : undefined;
-        include = typeof value === 'string' ? [value] : Array.isArray(value) && value.every((v) => typeof v === 'string') ? (value as string[]) : undefined;
+        const globs = typeof value === 'string' ? [value] : Array.isArray(value) && value.every((v) => typeof v === 'string') ? (value as string[]) : undefined;
+        if (e.key === 'include') include = globs;
+        else exclude = globs;
       }
     }
     for (const [from, to] of removals.sort((a, b) => b[0] - a[0])) text = text.slice(0, from) + text.slice(to);
@@ -103,7 +108,7 @@ export function addLoader(src: string, file: string, packageName: string): Confi
     if (/from\s*['"]vite['"]/.test(text) && !/<reference\s+types=["']vitest/.test(text)) text = `/// <reference types="vitest/config" />\n${text}`;
   }
   text = addImport(text, quote, packageName);
-  return { text, include, moved: moved.map((m) => m.key) };
+  return { text, include, exclude, moved: moved.map((m) => m.key) };
 }
 
 function spreadCall(indent: string, root: string, quote: string, moved: { key: string; text: string }[]): string {
@@ -166,12 +171,18 @@ export default defineConfig({
 });
 `;
 
-function scaffoldConfig(root: string, packageName: string, s: Scaffold): string[] | undefined {
+/** The globs init finds test files with: the loader's `include`, and its `exclude` (undefined: the Tree's default). */
+interface Discovery {
+  include: readonly string[];
+  exclude?: readonly string[];
+}
+
+function scaffoldConfig(root: string, packageName: string, s: Scaffold): Discovery | undefined {
   const found = CONFIG_FILES.find((f) => existsSync(join(root, f)));
   if (!found) {
     s.writes.set('vitest.config.ts', NEW_CONFIG(packageName));
     s.done.push('vitest.config.ts: created with defineTierProjects (no vitest or vite config found)');
-    return DEFAULT_INCLUDE;
+    return { include: DEFAULT_INCLUDE };
   }
   if (/\.c[jt]s$/.test(found)) {
     s.refusals.push(`${found}: a CommonJS config; add the loader by hand (README, "The loader")`);
@@ -185,6 +196,7 @@ function scaffoldConfig(root: string, packageName: string, s: Scaffold): string[
   s.writes.set(found, result.text);
   s.done.push(`${found} (the config vitest loads): defineTierProjects added${result.moved.length ? `; moved ${result.moved.join(' and ')} into it` : ''}`);
   if (!result.include) s.notes.push(`${found}: test.include is not a literal, so init looked for test files with vitest's default include`);
+  if (result.moved.includes('exclude') && !result.exclude) s.notes.push(`${found}: test.exclude is not a literal, so init looked for test files with vitest's default exclude`);
 
   // A config that spreads this one's test (Stryker's, say) would inherit the tier projects.
   const stem = found.replace(/\.[^.]+$/, '');
@@ -196,7 +208,7 @@ function scaffoldConfig(root: string, packageName: string, s: Scaffold): string[
       s.notes.push(`${other} spreads ${found}'s test, so it now inherits the tier projects: add \`projects: undefined\` to its test block (it keeps its own include); init does not edit it`);
     }
   }
-  return result.include ?? DEFAULT_INCLUDE;
+  return { include: result.include ?? DEFAULT_INCLUDE, exclude: result.exclude };
 }
 
 // ---------------------------------------------------------------- package.json
@@ -239,7 +251,7 @@ function scaffoldPackage(root: string, me: ReturnType<typeof self>, s: Scaffold)
 
 // ---------------------------------------------------------------- test_tiers
 
-function scaffoldRules(root: string, include: readonly string[], browser: { from: string } | undefined, s: Scaffold): void {
+function scaffoldRules(root: string, { include, exclude }: Discovery, browser: { from: string } | undefined, s: Scaffold): void {
   const path = join(root, RULES_FILE);
   const existing = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
   let rules: Record<string, unknown> = {};
@@ -260,7 +272,7 @@ function scaffoldRules(root: string, include: readonly string[], browser: { from
     }
   }
 
-  const tree = workingTree(root);
+  const tree = workingTree(root, exclude);
   const testFiles = new Set(tree.glob(include));
   const seeds = GUARD_GLOBS.map((glob) => ({ glob, files: tree.glob(glob).filter((f) => testFiles.has(f)).length })).filter((x) => x.files > 0);
   const lines = [
@@ -488,8 +500,8 @@ export function initCommand(args: string[]): number {
   const me = self();
   const s: Scaffold = { writes: new Map(), refusals: [], done: [], notes: [] };
   scaffoldPackage(root, me, s);
-  const include = scaffoldConfig(root, me.name, s) ?? DEFAULT_INCLUDE;
-  scaffoldRules(root, include, routesFrom === undefined ? undefined : { from: routesFrom }, s);
+  const discovery = scaffoldConfig(root, me.name, s) ?? { include: DEFAULT_INCLUDE };
+  scaffoldRules(root, discovery, routesFrom === undefined ? undefined : { from: routesFrom }, s);
   scaffoldCi(root, s);
   scaffoldNoMistakes(root, s);
 
@@ -505,7 +517,7 @@ export function initCommand(args: string[]): number {
   for (const line of s.done) console.log(`test-tiers init: ${line}`);
   for (const line of s.notes) console.log(`test-tiers init: note: ${line}`);
   console.log('test-tiers init: proposed tiers (dry run; review, then run `pnpm exec test-tiers tag --classify --write`):');
-  const { untagged, files } = proposeTags(root, include, false);
+  const { untagged, files } = proposeTags(root, discovery.include, false, discovery.exclude);
   console.log(`test-tiers init: ${untagged} untagged of ${files} test files`);
   return 0;
 }
