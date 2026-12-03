@@ -10,6 +10,8 @@ export const QUARANTINE_TAG = 'quarantine';
 export const QUARANTINE_CAP = 5;
 /** The rules file, relative to the root the vitest config passes. */
 export const RULES_FILE = '.agents/pipeline.yaml';
+/** vitest's default `include` (4.1.x `defaultInclude`). */
+export const DEFAULT_INCLUDE = ['**/*.{test,spec}.?(c|m)[jt]s?(x)'];
 
 /** vitest's own `@module-tag` regex (4.1.x `detectCodeBlock`), so the loader and vitest read the same tags. */
 const MODULE_TAG = /(\/\/|\*)\s*@module-tag\s+([\w\-/]+)\b/g;

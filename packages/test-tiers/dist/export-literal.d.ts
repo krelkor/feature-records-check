@@ -9,6 +9,8 @@ export type ExportRead = {
     ok: false;
     error: string;
 };
+/** The literal that is the whole of `src` (comments allowed), or undefined when `src` is anything else. */
+export declare function parseLiteral(src: string): Literal | undefined;
 /** Read `export const NAME = <literal>` from source text. */
 export declare function readExportLiteralFrom(src: string, name: string): ExportRead;
 /**
