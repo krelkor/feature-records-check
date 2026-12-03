@@ -4,8 +4,8 @@
 // A Tree owns the one exclude rule: every glob through it drops the paths its
 // exclude globs match (vitest's `exclude`, default `configDefaults.exclude`).
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, matchesGlob } from 'node:path';
-import { configDefaults } from 'vitest/config';
 import { git } from './git.js';
 // Never walked, whatever the exclude list says: they are vitest's defaults and the walk's cost.
 const IGNORED_DIR = /(^|[\\/])(node_modules|\.git)$/;
@@ -13,12 +13,17 @@ const IGNORED_DIR = /(^|[\\/])(node_modules|\.git)$/;
 export function pathMatches(path, pattern) {
     return path === pattern || matchesGlob(path, pattern);
 }
+// vitest/config loads vite, so it is read on first use, never at import: the package
+// root must load no vitest runtime. Its CommonJS build loads synchronously (it requires
+// vite, an ES module, which Node >=22.12 allows).
+let vitestExclude;
+const defaultExclude = () => (vitestExclude ??= createRequire(import.meta.url)('vitest/config').configDefaults.exclude);
 const list = (patterns) => (typeof patterns === 'string' ? [patterns] : [...patterns]);
 const kept = (exclude) => {
     const globs = list(exclude);
     return (path) => !globs.some((g) => matchesGlob(path, g));
 };
-export function workingTree(root, exclude = configDefaults.exclude) {
+export function workingTree(root, exclude = defaultExclude()) {
     const keep = kept(exclude);
     return {
         label: root,
@@ -37,7 +42,7 @@ export function workingTree(root, exclude = configDefaults.exclude) {
     };
 }
 /** The tree of commit `ref` in the repository at `root`. Throws when the ref does not resolve. */
-export function commitTree(root, ref, exclude = configDefaults.exclude) {
+export function commitTree(root, ref, exclude = defaultExclude()) {
     const commit = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim();
     const keep = kept(exclude);
     let files;

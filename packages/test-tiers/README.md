@@ -2,7 +2,7 @@
 
 House test tiers for vitest. Every test file declares one tier, and the repo's `.agents/pipeline.yaml` holds a `test_tiers` section. The package holds the shared rules and code. Each repo supplies only its data: tier tags, signal names and never-quarantine globs.
 
-v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. v0.3 adds `init`, the scaffold for a new or adopting repo. v0.3.1 adds the loader's `exclude`, so test discovery skips what the repo's vitest `exclude` skips. v0.3.2 adds the tier sequencer, so tier projects run their files in vitest's usual order rather than grouped by tier.
+v0.1 has the loader, the shared schema, and the `check` and `tag --classify` commands. v0.2 adds test selection (`plan`), the blocking test run (`run`), `run-files` and `nightly-report`. v0.3 adds `init`, the scaffold for a new or adopting repo. v0.3.1 adds the loader's `exclude`, so test discovery skips what the repo's vitest `exclude` skips. v0.3.2 adds the tier sequencer, so tier projects run their files in vitest's usual order rather than grouped by tier. v0.3.3 keeps vitest out of the package root, so a CommonJS script run by tsx can require the package for `validateTestTiers` again: the tier sequencer loads `vitest/node` only when vitest shards, and vitest's default `exclude` loads on first use.
 
 ## Install
 
@@ -10,7 +10,7 @@ Install it as a pnpm git dependency, pinned by tag, then run `pnpm exec test-tie
 
 ```json
 "devDependencies": {
-  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.3.2&path:/packages/test-tiers"
+  "@krelkor/test-tiers": "github:krelkor/feature-records-check#test-tiers-v0.3.3&path:/packages/test-tiers"
 },
 "scripts": {
   "test": "test-tiers run --lane local"

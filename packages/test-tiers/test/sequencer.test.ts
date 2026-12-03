@@ -90,6 +90,19 @@ describe('TierSequencer.sort', () => {
   });
 });
 
+describe('TierSequencer.shard', () => {
+  it("is vitest's own sharding: each shard holds the files BaseSequencer gives it", async () => {
+    const { ctx, specs } = specsFor(COLD, (f) => `tier-${f.tier}`);
+    const shards = await Promise.all([1, 2].map(async (index) => {
+      const sharded = { ...ctx, config: { root: '/repo', shard: { index, count: 2 } } } as unknown as Vitest;
+      const tiers = order(await new TierSequencer(sharded).shard(specs));
+      expect(tiers).toEqual(order(await new BaseSequencer(sharded).shard(specs)));
+      return tiers;
+    }));
+    expect(shards.flat().sort()).toEqual(order(specs).sort());
+  });
+});
+
 describe('defineTierProjects sequence options', () => {
   const dir = fixture({ '.agents/pipeline.yaml': RULES, 'tests/unit.test.ts': fast() });
   made.push(dir);
@@ -112,24 +125,32 @@ describe('defineTierProjects sequence options', () => {
 });
 
 describe('a real vitest run with tier projects', () => {
-  it('runs the largest file first even though its tier sorts last by name', () => {
-    const log = (name: string) => `import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.ORDER_LOG!, '${name}\\n');\n`;
-    const dir = fixture({
-      '.agents/pipeline.yaml': RULES,
-      'vitest.config.ts': `import { defineConfig } from 'vitest/config';
+  const log = (name: string) => `import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.ORDER_LOG!, '${name}\\n');\n`;
+  const dir = fixture({
+    '.agents/pipeline.yaml': RULES,
+    'vitest.config.ts': `import { defineConfig } from 'vitest/config';
 import { defineTierProjects } from '@krelkor/test-tiers';
 export default defineConfig({
   test: { fileParallelism: false, ...defineTierProjects({ root: import.meta.dirname, include: ['tests/**/*.test.ts'] }) },
 });
 `,
-      'tests/browser.test.ts': tagLine('tier-browser') + log('browser') + fast('b').split('\n').slice(1).join('\n'),
-      'tests/fast.test.ts': fast('f') + log('fast'),
-      'tests/heavy.test.ts': tagLine('tier-integration') + log('heavy') + fast('h').split('\n').slice(1).join('\n') + `// ${'padding '.repeat(2000)}\n`,
-    });
-    made.push(dir);
-    const orderLog = join(dir, 'order.log');
-    const r = vitest(dir, ['run', '--no-cache'], { ORDER_LOG: orderLog });
+    'tests/browser.test.ts': tagLine('tier-browser') + log('browser') + fast('b').split('\n').slice(1).join('\n'),
+    'tests/fast.test.ts': fast('f') + log('fast'),
+    'tests/heavy.test.ts': tagLine('tier-integration') + log('heavy') + fast('h').split('\n').slice(1).join('\n') + `// ${'padding '.repeat(2000)}\n`,
+  });
+  made.push(dir);
+  const run = (name: string, args: string[] = []) => {
+    const orderLog = join(dir, `${name}.log`);
+    const r = vitest(dir, ['run', '--no-cache', ...args], { ORDER_LOG: orderLog });
     expect(r.status, output(r)).toBe(0);
-    expect(readFileSync(orderLog, 'utf8').trim().split('\n')[0]).toBe('heavy');
+    return readFileSync(orderLog, 'utf8').trim().split('\n');
+  };
+
+  it('runs the largest file first even though its tier sorts last by name', () => {
+    expect(run('order')[0]).toBe('heavy');
+  });
+
+  it('shards with vitest\'s own sharding: the shards together run every file once', () => {
+    expect([...run('shard-1', ['--shard=1/2']), ...run('shard-2', ['--shard=2/2'])].sort()).toEqual(['browser', 'fast', 'heavy']);
   });
 });

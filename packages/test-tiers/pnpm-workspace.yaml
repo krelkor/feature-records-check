@@ -1,0 +1,6 @@
+# esbuild comes in through tsx (test/entry.test.ts). Its postinstall checks the binary
+# from its platform package (@esbuild/<os>-<arch>), downloads one only when that optional
+# package is missing, and relinks it. pnpm installs the platform package and esbuild
+# loads the binary from it, so the script never runs.
+allowBuilds:
+  esbuild: false

@@ -4,8 +4,8 @@
 // A Tree owns the one exclude rule: every glob through it drops the paths its
 // exclude globs match (vitest's `exclude`, default `configDefaults.exclude`).
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, matchesGlob } from 'node:path';
-import { configDefaults } from 'vitest/config';
 import { git } from './git.js';
 
 export interface Tree {
@@ -28,13 +28,20 @@ export function pathMatches(path: string, pattern: string): boolean {
   return path === pattern || matchesGlob(path, pattern);
 }
 
+// vitest/config loads vite, so it is read on first use, never at import: the package
+// root must load no vitest runtime. Its CommonJS build loads synchronously (it requires
+// vite, an ES module, which Node >=22.12 allows).
+let vitestExclude: readonly string[] | undefined;
+const defaultExclude = (): Exclude =>
+  (vitestExclude ??= (createRequire(import.meta.url)('vitest/config') as typeof import('vitest/config')).configDefaults.exclude);
+
 const list = (patterns: string | readonly string[]) => (typeof patterns === 'string' ? [patterns] : [...patterns]);
 const kept = (exclude: Exclude) => {
   const globs = list(exclude);
   return (path: string) => !globs.some((g) => matchesGlob(path, g));
 };
 
-export function workingTree(root: string, exclude: Exclude = configDefaults.exclude): Tree {
+export function workingTree(root: string, exclude: Exclude = defaultExclude()): Tree {
   const keep = kept(exclude);
   return {
     label: root,
@@ -53,7 +60,7 @@ export function workingTree(root: string, exclude: Exclude = configDefaults.excl
 }
 
 /** The tree of commit `ref` in the repository at `root`. Throws when the ref does not resolve. */
-export function commitTree(root: string, ref: string, exclude: Exclude = configDefaults.exclude): Tree {
+export function commitTree(root: string, ref: string, exclude: Exclude = defaultExclude()): Tree {
   const commit = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim();
   const keep = kept(exclude);
   let files: string[] | undefined;
