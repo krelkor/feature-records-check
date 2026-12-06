@@ -67,6 +67,12 @@ export function tierOfTag(tag: string): Tier | undefined {
   return TIERS.find((t) => tierTag(t) === tag);
 }
 
+/** The tier a test file's source declares: exactly one known `tier-*` module tag, else undefined. */
+export function tierOfSource(code: string): Tier | undefined {
+  const tags = testFileFacts(code).tierTags;
+  return tags.length === 1 ? tierOfTag(tags[0]!) : undefined;
+}
+
 /** The repo's signals plus the defaults, per non-fast tier. */
 export function signalsFor(repo: { integration?: readonly string[]; browser?: readonly string[] } | undefined): Record<'integration' | 'browser', Signal[]> {
   return {

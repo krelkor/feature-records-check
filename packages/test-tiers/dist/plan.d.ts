@@ -14,6 +14,8 @@ export interface Plan {
     everything: boolean;
     reason: string;
     excluded: string[];
+    /** The diff's files (repo-relative); empty when no diff was read (the plan stopped before it). */
+    changed: string[];
     full_sweep: boolean;
     routes: string[];
     has_browser: boolean;
@@ -44,6 +46,8 @@ export interface RulesAt {
 }
 /** Read `test_tiers` from base (section 2: the selector reads base) and from the working tree. */
 export declare function rulesAt(root: string, base: string): RulesAt;
+/** Repo files a pattern names: an exact path, or the files a glob matches. */
+export declare const filesOf: (tree: Tree, pattern: string) => string[];
 export interface PlanInput {
     root: string;
     lane: Lane;

@@ -27,6 +27,8 @@ export interface TestFileFacts {
 export declare function testFileFacts(code: string): TestFileFacts;
 /** The tier a tag names, or undefined for an unknown `tier-*` tag. */
 export declare function tierOfTag(tag: string): Tier | undefined;
+/** The tier a test file's source declares: exactly one known `tier-*` module tag, else undefined. */
+export declare function tierOfSource(code: string): Tier | undefined;
 /** The repo's signals plus the defaults, per non-fast tier. */
 export declare function signalsFor(repo: {
     integration?: readonly string[];

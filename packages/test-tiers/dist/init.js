@@ -304,6 +304,18 @@ function ciSteps(dash, env) {
         ]),
         after: [
             step([
+                'name: Upload test results',
+                'if: always()',
+                'uses: actions/upload-artifact@v4',
+                'with:',
+                '  name: test-results-${{ github.run_attempt }}',
+                '  path: |',
+                '    reports/test-tiers-plan.json',
+                '    reports/test-results.json',
+                '  if-no-files-found: ignore',
+                '  retention-days: 7',
+            ]),
+            step([
                 'name: Upload shadow result',
                 "if: always() && github.event_name == 'pull_request'",
                 'continue-on-error: true',
@@ -396,7 +408,7 @@ function scaffoldCi(root, s) {
     const after = text[end - 1] === '\n' ? end : text.indexOf('\n', end) < 0 ? text.length : text.indexOf('\n', end) + 1;
     const env = (step.toJSON().env ?? {});
     const steps = ciSteps(dash, env);
-    const command = `pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json${tail}`;
+    const command = `pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json --results-out reports/test-results.json${tail}`;
     const [runStart, runEnd] = run.range;
     const out = text.slice(0, before) +
         steps.before +

@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { JSON_OUT_ENV, literalGlob } from './define.js';
 import { headOf, repoName, resolveLocalBase } from './git.js';
-import { computePlan, githubOutputs, isScoped, LANES, parsePlan, rulesAt } from './plan.js';
-import { refusalsAgainst } from './quarantine.js';
-import { normalize, readVitestJson, testCounts } from './report.js';
+import { computePlan, filesOf, githubOutputs, isScoped, LANES, parsePlan, rulesAt } from './plan.js';
+import { isProtected, refusalsAgainst } from './quarantine.js';
+import { fileEntries, normalize, readVitestJson, testCounts } from './report.js';
+import { loadTestTiers } from './rules.js';
 import { openSession } from './session.js';
 import { parseRouteReport, ROUTE_REPORT_ENV, ROUTES_ENV, scoreShadow, shadowLine } from './shadow.js';
-import { QUARANTINE_TAG, testFileFacts } from './tiers.js';
+import { QUARANTINE_TAG, testFileFacts, tierOfSource } from './tiers.js';
+import { workingTree } from './tree.js';
 export const SHADOW_FILE = 'reports/test-tiers-shadow.json';
 const fail = (lines) => {
     for (const line of lines)
@@ -133,9 +135,43 @@ async function readCallerArgs(args) {
         : undefined;
     return { filtered: parsed.filter.length > 0 || o.testNamePattern !== undefined, tagsFilter: o.tagsFilter !== undefined, refused };
 }
-// ---------------------------------------------------------------- run
+const protectionRules = (resolved) => ({ protectedPatterns: resolved?.protectedPatterns ?? [], neverQuarantineGlobs: resolved?.neverQuarantineGlobs ?? [] });
+const noGraph = async () => new Set();
+/** One file's tier and protection. A file whose import graph cannot be read is protected by its `never_quarantine` match alone, with a warning. */
+async function factOf(file, tree, rules, deps) {
+    let isProt;
+    try {
+        isProt = await isProtected(file, rules, deps);
+    }
+    catch (err) {
+        console.error(`test-tiers run: ${err.message}; ${file} is protected by never_quarantine only`);
+        isProt = await isProtected(file, rules, noGraph);
+    }
+    return { tier: tierOfSource(tree.read(file) ?? ''), protected: isProt };
+}
+/** Every test file's fact, read while the vitest session is open. */
+async function fileFacts(session, tree, resolved) {
+    const rules = protectionRules(resolved);
+    const out = new Map();
+    for (const file of session?.testFiles ?? [])
+        out.set(file, await factOf(file, tree, rules, session.deps));
+    return out;
+}
+/** `--results-out`: the normalized report of this run, written whatever vitest's status. */
+async function writeResults(root, out, json, facts, tree, resolved) {
+    // A file the session did not list (no session): the `never_quarantine` match only, since no import graph is open.
+    const rules = protectionRules(resolved);
+    for (const { name } of json.testResults ?? []) {
+        const file = normalize({ testResults: [{ name }] }, root)[0].file;
+        if (!facts.has(file))
+            facts.set(file, await factOf(file, tree, rules, noGraph));
+    }
+    const report = { repo: repoName(root), head: headOf(root), tests: normalize(json, root), files: fileEntries(json, root, (file) => facts.get(file)) };
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+}
 export async function runCommand(args) {
-    const { flags, rest, error } = parseFlags(args, ['--lane', '--plan', '--base', '--json-out']);
+    const { flags, rest, error } = parseFlags(args, ['--lane', '--plan', '--base', '--json-out', '--results-out']);
     if (error)
         return fail([`test-tiers run: ${error}`]);
     const lane = laneOf(flags.get('--lane'));
@@ -181,11 +217,12 @@ export async function runCommand(args) {
         }
         if (sessionError)
             console.error(`test-tiers run: vitest config did not load in-process (${sessionError.split('\n')[0]}); running everything`);
-        return { plan, problems, testFiles: session?.testFiles ?? [], rules };
+        const facts = flags.has('--results-out') ? await fileFacts(session, rules.working.tree, rules.effective?.resolved) : new Map();
+        return { plan, problems, testFiles: session?.testFiles ?? [], rules, facts };
     });
     if (prepared.problems.length)
         return fail(prepared.problems);
-    const { plan, testFiles, rules } = prepared;
+    const { plan, testFiles, rules, facts } = prepared;
     const scratch = mkdtempSync(join(tmpdir(), 'test-tiers-run-'));
     try {
         const jsonOut = flags.has('--json-out') ? resolve(root, flags.get('--json-out')) : join(scratch, 'vitest.json');
@@ -210,6 +247,8 @@ export async function runCommand(args) {
             }
             return status;
         }
+        if (flags.has('--results-out'))
+            await writeResults(root, resolve(root, flags.get('--results-out')), readVitestJson(jsonOut), facts, rules.working.tree, rules.effective?.resolved);
         if (plan.mode === 'shadow' && !caller.filtered) {
             const effective = rules.effective;
             const record = scoreShadow({
@@ -231,6 +270,48 @@ export async function runCommand(args) {
     }
     finally {
         rmSync(scratch, { recursive: true, force: true });
+    }
+}
+// ---------------------------------------------------------------- deps
+const MODULE_FILE = /\.[cm]?[jt]sx?$/;
+/** `deps --json`: each test file's reach, for a consumer's covered-module set. */
+export async function depsCommand(args) {
+    if (args.length !== 1 || args[0] !== '--json')
+        return fail(['test-tiers deps: --json is required (and takes no other argument)']);
+    const root = process.cwd();
+    const tree = workingTree(root);
+    const selected = loadTestTiers(tree).resolved?.testTiers.selected ?? {};
+    let session;
+    try {
+        session = await openSession(root);
+    }
+    catch (err) {
+        return fail([`test-tiers deps: vitest config failed to load: ${err.message}`]);
+    }
+    try {
+        const files = [];
+        for (const file of session.testFiles) {
+            const tier = tierOfSource(tree.read(file) ?? '');
+            const globs = selected[file]?.spawns ?? [];
+            const targets = [...new Set(globs.flatMap((g) => filesOf(tree, g)))].sort();
+            const reach = new Set(await session.deps(file));
+            for (const target of targets)
+                for (const f of [target, ...(MODULE_FILE.test(target) ? await session.deps(target) : [])])
+                    reach.add(f);
+            reach.delete(file);
+            // Outside the static graph: a browser test's pages (served by a running app), an integration test with no
+            // declared `spawns` (it runs something this graph cannot name), and a spawn target that is not a JS/TS module.
+            const complete = tier !== 'browser' && !(tier === 'integration' && targets.length === 0) && targets.every((t) => MODULE_FILE.test(t));
+            files.push({ file, ...(tier ? { tier } : {}), imports: [...reach].sort(), spawns: targets, complete });
+        }
+        process.stdout.write(`${JSON.stringify({ files }, null, 2)}\n`);
+        return 0;
+    }
+    catch (err) {
+        return fail([`test-tiers deps: ${err.message}`]);
+    }
+    finally {
+        await session.close();
     }
 }
 // ---------------------------------------------------------------- run-files

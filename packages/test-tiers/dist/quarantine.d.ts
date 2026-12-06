@@ -3,6 +3,14 @@ export interface FileFacts {
     file: string;
     facts: TestFileFacts;
 }
+/**
+ * Is this test file protected from quarantine: named by `never_quarantine`, or its import graph
+ * reaches a `never_quarantine_from` glob? The one test the refusals and the report share.
+ */
+export declare function isProtected(file: string, rules: {
+    protectedPatterns: readonly string[];
+    neverQuarantineGlobs: readonly string[];
+}, deps: (file: string) => Promise<Set<string>>): Promise<boolean>;
 /** A quarantine tag in a file that `never_quarantine` (globs and resolved `module#EXPORT` files) matches. */
 export declare function protectedUseProblems(entries: readonly FileFacts[], protectedPatterns: readonly string[]): string[];
 /**

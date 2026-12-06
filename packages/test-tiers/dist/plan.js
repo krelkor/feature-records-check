@@ -5,7 +5,7 @@ import { changedFiles, headOf, isNoBase, repoName } from './git.js';
 import { loadTestTiers } from './rules.js';
 import { layoutGlob, pageGlob, pageSegments, routeMatches, trimAppDir } from './routes.js';
 import { GraphError } from './session.js';
-import { TIERS, testFileFacts, tierOfTag } from './tiers.js';
+import { TIERS, tierOfSource } from './tiers.js';
 import { commitTree, pathMatches, workingTree } from './tree.js';
 export const LANES = ['local', 'ci'];
 /** Always paths every repo gets (section 1). */
@@ -43,12 +43,9 @@ export function rulesAt(root, base) {
             : undefined;
     return { base: baseView, working, effective };
 }
-const tierOf = (tree, file) => {
-    const tags = testFileFacts(tree.read(file) ?? '').tierTags;
-    return tags.length === 1 ? tierOfTag(tags[0]) : undefined;
-};
+const tierOf = (tree, file) => tierOfSource(tree.read(file) ?? '');
 /** Repo files a pattern names: an exact path, or the files a glob matches. */
-const filesOf = (tree, pattern) => [...new Set([...(tree.read(pattern) !== undefined ? [pattern] : []), ...tree.glob(pattern)])];
+export const filesOf = (tree, pattern) => [...new Set([...(tree.read(pattern) !== undefined ? [pattern] : []), ...tree.glob(pattern)])];
 const matchesAny = (file, patterns) => patterns.some((p) => pathMatches(file, p));
 export async function computePlan(input) {
     const { root, lane, base, session } = input;
@@ -60,12 +57,14 @@ export async function computePlan(input) {
     const select = (t?.lanes[lane].select ?? []).filter((x) => x !== 'fast');
     const testFiles = session?.testFiles ?? [];
     const browserFiles = testFiles.filter((f) => tierOf(wt, f) === 'browser');
+    let changed = [];
     const base0 = { repo: repoName(root, env), base: isNoBase(base) ? '' : base, head: headOf(root), lane, mode };
     const everything = (reason) => ({
         ...base0,
         everything: true,
         reason,
         excluded: [],
+        changed,
         full_sweep: true,
         routes: [],
         // Unknown means everything: with no session the browser work runs too.
@@ -84,7 +83,6 @@ export async function computePlan(input) {
         return everything('no-base');
     if (!rules.base || 'error' in rules.base)
         return everything('diff-failed');
-    let changed;
     try {
         changed = changedFiles(root, base, lane === 'local');
     }
@@ -182,6 +180,7 @@ export async function computePlan(input) {
             everything: false,
             reason: 'selected',
             excluded,
+            changed,
             full_sweep: fullSweep,
             routes: fullSweep ? [] : routes,
             has_browser: browserFiles.some((f) => !excluded.includes(f)),
@@ -218,5 +217,6 @@ export function parsePlan(text, where) {
         Array.isArray(p.routes);
     if (!ok)
         throw new Error(`${where}: not a test-tiers plan`);
-    return p;
+    // Plans written before `changed` existed have none.
+    return { ...p, changed: Array.isArray(p.changed) ? p.changed : [] };
 }

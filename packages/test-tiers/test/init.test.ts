@@ -308,6 +308,7 @@ jobs:
       'pnpm install --frozen-lockfile',
       'Test plan',
       'Test',
+      'Upload test results',
       'Upload shadow result',
       'Quarantined tests (non-blocking)',
       'Nightly report',
@@ -322,19 +323,30 @@ jobs:
     expect(steps[3]).toEqual({
       name: 'Test',
       'timeout-minutes': 25,
-      run: 'pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json --maxWorkers=2 $EXTRA_ARGS',
+      run: 'pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json --results-out reports/test-results.json --maxWorkers=2 $EXTRA_ARGS',
       env: { APP_ALLOW_CI: '1' },
     });
-    expect(steps[4]).toMatchObject({ if: "always() && github.event_name == 'pull_request'", 'continue-on-error': true, with: { name: 'test-tiers-shadow', path: 'reports/test-tiers-shadow.json' } });
-    expect(steps[5]).toEqual({
+    expect(steps[4]).toEqual({
+      name: 'Upload test results',
+      if: 'always()',
+      uses: 'actions/upload-artifact@v4',
+      with: {
+        name: 'test-results-${{ github.run_attempt }}',
+        path: 'reports/test-tiers-plan.json\nreports/test-results.json\n',
+        'if-no-files-found': 'ignore',
+        'retention-days': 7,
+      },
+    });
+    expect(steps[5]).toMatchObject({ if: "always() && github.event_name == 'pull_request'", 'continue-on-error': true, with: { name: 'test-tiers-shadow', path: 'reports/test-tiers-shadow.json' } });
+    expect(steps[6]).toEqual({
       name: 'Quarantined tests (non-blocking)',
       if: "always() && github.event_name == 'schedule'",
       'continue-on-error': true,
       env: { APP_ALLOW_CI: '1', TEST_TIERS_JSON_OUT: 'reports/quarantine.json' },
       run: 'pnpm exec vitest run --tags-filter=quarantine --retry=2',
     });
-    expect(steps[6]).toMatchObject({ run: 'pnpm exec test-tiers nightly-report --vitest-json reports/vitest.json --quarantine-json reports/quarantine.json --out reports/test-tiers-nightly.json' });
-    expect(steps[7]).toMatchObject({ with: { name: 'test-tiers-nightly', path: 'reports/test-tiers-nightly.json' } });
+    expect(steps[7]).toMatchObject({ run: 'pnpm exec test-tiers nightly-report --vitest-json reports/vitest.json --quarantine-json reports/quarantine.json --out reports/test-tiers-nightly.json' });
+    expect(steps[8]).toMatchObject({ with: { name: 'test-tiers-nightly', path: 'reports/test-tiers-nightly.json' } });
     // The suite step keeps its own comment, and the next step's comment stays with it.
     expect(text).toContain('      # The suite, two workers.\n      - name: Test\n');
     expect(text).toContain('      # Lint after.\n      - run: pnpm lint\n');
@@ -350,13 +362,14 @@ jobs:
     const steps = (parse(read(dir, '.github/workflows/ci.yml')) as { jobs: { check: { steps: { name?: string; run?: string }[] } } }).jobs.check.steps;
     expect(steps.map((s) => s.name ?? s.run)).toEqual([
       'Test plan',
-      'pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json',
+      'pnpm exec test-tiers run --lane ci --plan reports/test-tiers-plan.json --json-out reports/vitest.json --results-out reports/test-results.json',
+      'Upload test results',
       'Upload shadow result',
       'Quarantined tests (non-blocking)',
       'Nightly report',
       'Upload nightly report',
     ]);
-    expect(steps[3]).toMatchObject({ env: { TEST_TIERS_JSON_OUT: 'reports/quarantine.json' } });
+    expect(steps[4]).toMatchObject({ env: { TEST_TIERS_JSON_OUT: 'reports/quarantine.json' } });
     expect(r.stdout).toContain('.github/workflows/ci.yml: no schedule trigger, so the nightly steps never run');
   });
 
