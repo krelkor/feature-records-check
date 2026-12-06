@@ -6,7 +6,7 @@ import { loadTestTiers } from './rules.js';
 import { layoutGlob, pageGlob, pageSegments, routeMatches, trimAppDir } from './routes.js';
 import type { Checked, ResolvedTestTiers } from './schema.js';
 import { GraphError, type Session } from './session.js';
-import { type Tier, TIERS, testFileFacts, tierOfTag } from './tiers.js';
+import { type Tier, TIERS, tierOfSource } from './tiers.js';
 import { commitTree, pathMatches, type Tree, workingTree } from './tree.js';
 
 export type Lane = 'local' | 'ci';
@@ -22,6 +22,8 @@ export interface Plan {
   everything: boolean;
   reason: string;
   excluded: string[];
+  /** The diff's files (repo-relative); empty when no diff was read (the plan stopped before it). */
+  changed: string[];
   full_sweep: boolean;
   routes: string[];
   has_browser: boolean;
@@ -74,13 +76,10 @@ export function rulesAt(root: string, base: string): RulesAt {
   return { base: baseView, working, effective };
 }
 
-const tierOf = (tree: Tree, file: string): Tier | undefined => {
-  const tags = testFileFacts(tree.read(file) ?? '').tierTags;
-  return tags.length === 1 ? tierOfTag(tags[0]!) : undefined;
-};
+const tierOf = (tree: Tree, file: string): Tier | undefined => tierOfSource(tree.read(file) ?? '');
 
 /** Repo files a pattern names: an exact path, or the files a glob matches. */
-const filesOf = (tree: Tree, pattern: string) => [...new Set([...(tree.read(pattern) !== undefined ? [pattern] : []), ...tree.glob(pattern)])];
+export const filesOf = (tree: Tree, pattern: string) => [...new Set([...(tree.read(pattern) !== undefined ? [pattern] : []), ...tree.glob(pattern)])];
 
 const matchesAny = (file: string, patterns: readonly string[]) => patterns.some((p) => pathMatches(file, p));
 
@@ -105,12 +104,14 @@ export async function computePlan(input: PlanInput): Promise<Plan> {
 
   const testFiles = session?.testFiles ?? [];
   const browserFiles = testFiles.filter((f) => tierOf(wt, f) === 'browser');
+  let changed: string[] = [];
   const base0 = { repo: repoName(root, env), base: isNoBase(base) ? '' : base, head: headOf(root), lane, mode };
   const everything = (reason: string): Plan => ({
     ...base0,
     everything: true,
     reason,
     excluded: [],
+    changed,
     full_sweep: true,
     routes: [],
     // Unknown means everything: with no session the browser work runs too.
@@ -125,7 +126,6 @@ export async function computePlan(input: PlanInput): Promise<Plan> {
   if (mode === 'off') return everything('mode-off');
   if (isNoBase(base)) return everything('no-base');
   if (!rules.base || 'error' in rules.base) return everything('diff-failed');
-  let changed: string[];
   try {
     changed = changedFiles(root, base, lane === 'local');
   } catch {
@@ -208,6 +208,7 @@ export async function computePlan(input: PlanInput): Promise<Plan> {
       everything: false,
       reason: 'selected',
       excluded,
+      changed,
       full_sweep: fullSweep,
       routes: fullSweep ? [] : routes,
       has_browser: browserFiles.some((f) => !excluded.includes(f)),
@@ -243,5 +244,6 @@ export function parsePlan(text: string, where: string): Plan {
     typeof p.full_sweep === 'boolean' &&
     Array.isArray(p.routes);
   if (!ok) throw new Error(`${where}: not a test-tiers plan`);
-  return p as Plan;
+  // Plans written before `changed` existed have none.
+  return { ...p, changed: Array.isArray(p.changed) ? p.changed : [] } as Plan;
 }

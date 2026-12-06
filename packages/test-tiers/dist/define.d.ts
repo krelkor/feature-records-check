@@ -37,7 +37,7 @@ export declare const JSON_OUT_ENV = "TEST_TIERS_JSON_OUT";
 /** Escape glob syntax so a file path such as `src/app/(app)/[id]/x.test.ts` matches only itself. */
 export declare const literalGlob: (file: string) => string;
 /**
- * The repo's reporters plus vitest's `json` reporter when TEST_TIERS_JSON_OUT is
+ * The repo's reporters plus the JSON reporter (vitest's `json` with per-file timings) when TEST_TIERS_JSON_OUT is
  * set, so a JSON report never replaces a repo reporter (pi3-3). With no repo list
  * and no JSON request it returns undefined and vitest keeps its own default.
  */

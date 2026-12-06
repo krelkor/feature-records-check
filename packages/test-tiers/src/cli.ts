@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The `test-tiers` command: `check`, `tag --classify` (v0.1), `plan`, `run`,
-// `run-files`, `nightly-report` (v0.2, in commands.ts) and `init` (v0.3, in init.ts).
-import { nightlyReportCommand, planCommand, runCommand, runFilesCommand } from './commands.js';
+// `deps`, `run-files`, `nightly-report` (v0.2, in commands.ts) and `init` (v0.3, in init.ts).
+import { depsCommand, nightlyReportCommand, planCommand, runCommand, runFilesCommand } from './commands.js';
 import { checkTestFiles } from './file-checks.js';
 import { initCommand } from './init.js';
 import { refusalsAgainst } from './quarantine.js';
@@ -20,10 +20,13 @@ const USAGE = `usage:
                                            dry run unless --write. Default glob: vitest's default include
   test-tiers plan --base <sha> --lane local|ci [--out <plan.json>] [--format json|github]
                                            the test plan for the diff base...HEAD; an empty base plans everything
-  test-tiers run --lane local|ci [--plan <plan.json> | --base <sha>] [--json-out <file>] [--] [<vitest args>...]
+  test-tiers run --lane local|ci [--plan <plan.json> | --base <sha>] [--json-out <file>] [--results-out <file>] [--] [<vitest args>...]
                                            one vitest run under the lane's mode; with neither --plan nor --base
                                            the base is the merge-base with origin's default branch; exits with
-                                           vitest's status
+                                           vitest's status; --results-out writes the normalized report
+                                           (tests, files with tier, protection and time)
+  test-tiers deps --json                   each test file's transitive source imports and spawn targets, with a
+                                           complete flag
   test-tiers run-files --report <out.json> -- <file>...
                                            run exactly these files once and write the normalized result
   test-tiers nightly-report --vitest-json <file> [--quarantine-json <file>] --out <file>
@@ -110,6 +113,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === 'tag') return tag(rest);
   if (command === 'plan') return planCommand(rest);
   if (command === 'run') return runCommand(rest);
+  if (command === 'deps') return depsCommand(rest);
   if (command === 'run-files') return runFilesCommand(rest);
   if (command === 'nightly-report') return nightlyReportCommand(rest);
   if (command === 'init') return initCommand(rest);

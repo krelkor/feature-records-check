@@ -2,12 +2,27 @@
 // working tree, and by `check --base` and `run` against base's rules.
 import { QUARANTINE_CAP, QUARANTINE_TAG } from './tiers.js';
 import { pathMatches } from './tree.js';
+/** The `never_quarantine` pattern (glob or resolved `module#EXPORT` file) that names `file`, if any. */
+const protectingPattern = (file, protectedPatterns) => protectedPatterns.find((p) => pathMatches(file, p));
+/** The first file of `file`'s import graph (itself included) that a `never_quarantine_from` glob protects. */
+async function reachedProtected(file, protectedGlobs, deps) {
+    if (protectedGlobs.length === 0)
+        return undefined;
+    return [file, ...(await deps(file))].find((f) => protectedGlobs.some((g) => pathMatches(f, g)));
+}
+/**
+ * Is this test file protected from quarantine: named by `never_quarantine`, or its import graph
+ * reaches a `never_quarantine_from` glob? The one test the refusals and the report share.
+ */
+export async function isProtected(file, rules, deps) {
+    return protectingPattern(file, rules.protectedPatterns) !== undefined || (await reachedProtected(file, rules.neverQuarantineGlobs, deps)) !== undefined;
+}
 /** A quarantine tag in a file that `never_quarantine` (globs and resolved `module#EXPORT` files) matches. */
 export function protectedUseProblems(entries, protectedPatterns) {
     const problems = [];
     for (const { file, facts } of entries) {
         const usesQuarantine = facts.quarantineUses > 0 || facts.moduleTags.includes(QUARANTINE_TAG);
-        const pattern = usesQuarantine ? protectedPatterns.find((p) => pathMatches(file, p)) : undefined;
+        const pattern = usesQuarantine ? protectingPattern(file, protectedPatterns) : undefined;
         if (pattern !== undefined) {
             problems.push(`${file}: carries the quarantine tag but never_quarantine protects it (${pattern}); fix the test instead`);
         }
@@ -20,12 +35,10 @@ export function protectedUseProblems(entries, protectedPatterns) {
  */
 export async function importGraphProblems(entries, protectedGlobs, keys, deps) {
     const problems = [];
-    if (protectedGlobs.length === 0)
-        return problems;
     for (const { file, facts } of entries) {
         if (facts.quarantineUses === 0)
             continue;
-        const reached = [file, ...(await deps(file))].find((f) => protectedGlobs.some((g) => pathMatches(f, g)));
+        const reached = await reachedProtected(file, protectedGlobs, deps);
         if (reached !== undefined) {
             problems.push(`${file}: carries the quarantine tag but its import graph reaches ${reached}, which never_quarantine_from (${keys.join(', ')}) protects; fix the test instead`);
         }

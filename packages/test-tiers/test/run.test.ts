@@ -29,6 +29,9 @@ const write = (dir: string, files: Record<string, string>) => {
   }
 };
 
+/** What the v0.3 reader (fm-culprit.sh) reads of a test entry: new fields are optional extras it ignores. */
+const oldShape = <T extends { file: string; name: string; status: string }>(tests: T[]) => tests.map(({ file, name, status }) => ({ file, name, status }));
+
 const readJson = <T = Record<string, unknown>>(path: string) => JSON.parse(readFileSync(path, 'utf8')) as T;
 
 function plan(dir: string, args: string[], env: Record<string, string> = {}) {
@@ -38,6 +41,7 @@ function plan(dir: string, args: string[], env: Record<string, string> = {}) {
     reason: string;
     everything: boolean;
     excluded: string[];
+    changed: string[];
     full_sweep: boolean;
     routes: string[];
     has_browser: boolean;
@@ -123,6 +127,7 @@ describe('test-tiers plan', () => {
     const p = plan(dir, ['--base', base, '--lane', 'ci']);
     expect(p).toMatchObject({ reason: 'selected', everything: false, full_sweep: false, routes: ['/cashflow'], excluded: ['tests/parse.test.ts'], has_browser: true, mode: 'shadow' });
     expect(p.tiers).toEqual({ fast: 'whole', integration: 'selected', browser: 'selected' });
+    expect(p.changed).toEqual(['src/lib/cash.ts']);
   });
 
   it('excludes the route entry and keeps has_browser false when nothing it reaches changed', () => {
@@ -525,7 +530,7 @@ describe('test-tiers run-files', () => {
     expect(r.status).toBe(1);
     const report = readJson<{ repo: string; head: string; tests: { file: string; name: string; status: string }[] }>(join(dir, 'reports/files.json'));
     expect(report.head).toBe(git(dir, ['rev-parse', 'HEAD']).trim());
-    expect(report.tests.sort((a, b) => (a.file + a.name).localeCompare(b.file + b.name))).toEqual([
+    expect(oldShape(report.tests).sort((a, b) => (a.file + a.name).localeCompare(b.file + b.name))).toEqual([
       { file: 'tests/hook.test.ts', name: '', status: 'failed' },
       { file: 'tests/hook.test.ts', name: 't1', status: 'skipped' },
       { file: 'tests/ok.test.ts', name: '', status: 'passed' },
@@ -538,7 +543,7 @@ describe('test-tiers run-files', () => {
     const dir = repo({ 'tests/flaky.test.ts': quarantined('fast', false) });
     const r = cli(dir, ['run-files', '--report', 'out.json', '--', 'tests/flaky.test.ts']);
     expect(r.status, output(r)).toBe(0);
-    expect(readJson<{ tests: unknown[] }>(join(dir, 'out.json')).tests).toEqual([
+    expect(oldShape(readJson<{ tests: { file: string; name: string; status: string }[] }>(join(dir, 'out.json')).tests)).toEqual([
       { file: 'tests/flaky.test.ts', name: '', status: 'passed' },
       { file: 'tests/flaky.test.ts', name: 'flaky', status: 'skipped' },
       { file: 'tests/flaky.test.ts', name: 'steady', status: 'passed' },
@@ -559,7 +564,7 @@ describe('test-tiers nightly-report', () => {
     expect(report.repo).toBe('fixture-repo');
     expect(report.head).toBe(git(dir, ['rev-parse', 'HEAD']).trim());
     expect(report.quarantine).toEqual({ passed: 0, failed: 1 });
-    expect(report.tests).toEqual(
+    expect(oldShape(report.tests)).toEqual(
       expect.arrayContaining([
         { file: 'tests/top.test.ts', name: '', status: 'failed' },
         { file: 'tests/hook.test.ts', name: '', status: 'failed' },

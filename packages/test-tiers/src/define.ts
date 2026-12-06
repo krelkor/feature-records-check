@@ -2,6 +2,7 @@
 // file from the config's own directory, runs the per-file checks, and returns one
 // vitest project per tier plus the tags, the reporters and the tier sequencer.
 import { isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { TestProjectInlineConfiguration, TestTagDefinition, TestUserConfig } from 'vitest/config';
 import { checkTestFiles } from './file-checks.js';
 import { loadTestTiers } from './rules.js';
@@ -52,11 +53,14 @@ function composeSequence(repo: Sequence | undefined): Sequence {
 /** The env variable `test-tiers run` sets to get vitest's JSON report without a CLI reporter. */
 export const JSON_OUT_ENV = 'TEST_TIERS_JSON_OUT';
 
+/** The reporter file that writes vitest's JSON report with each file's own timings added (json-reporter.ts). */
+const JSON_REPORTER = fileURLToPath(new URL('./json-reporter.js', import.meta.url));
+
 /** Escape glob syntax so a file path such as `src/app/(app)/[id]/x.test.ts` matches only itself. */
 export const literalGlob = (file: string) => file.replace(/[()[\]{}*?!+@]/g, '\\$&');
 
 /**
- * The repo's reporters plus vitest's `json` reporter when TEST_TIERS_JSON_OUT is
+ * The repo's reporters plus the JSON reporter (vitest's `json` with per-file timings) when TEST_TIERS_JSON_OUT is
  * set, so a JSON report never replaces a repo reporter (pi3-3). With no repo list
  * and no JSON request it returns undefined and vitest keeps its own default.
  */
@@ -64,7 +68,7 @@ export function composeReporters(repo: Reporters | undefined, env: NodeJS.Proces
   const out = env[JSON_OUT_ENV];
   if (!out) return repo;
   const base = repo === undefined ? ['default', ...(env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : [])] : Array.isArray(repo) ? repo : [repo];
-  return [...base, ['json', { outputFile: resolve(out) }]] as Reporters;
+  return [...base, [JSON_REPORTER, { outputFile: resolve(out) }]] as Reporters;
 }
 
 export function defineTierProjects(options: TierProjectsOptions): TierProjects {
