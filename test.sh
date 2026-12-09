@@ -776,6 +776,69 @@ test_readme_pre_push_example() {
   pass "README documents the pre-push invocation"
 }
 
+test_excluded_line_from_default_branch() {
+  local dir="$TMP_DIR/excluded_project" out rc=0
+  local excluded='Excluded routes: `/new`, `bot/new.py`, `vocaas export`.'
+  mkdir -p "$dir/.agents" "$dir/src/app/(app)/new" "$dir/bot" "$dir/docs/feature-map"
+  git init -q -b main "$dir"
+  git -C "$dir" config user.email "test@example.com"
+  git -C "$dir" config user.name "tester"
+
+  cat > "$dir/.agents/pipeline.yaml" <<'EOF'
+feature_map: docs/feature-map
+feature_records:
+  mode: blocking
+  surfaces:
+    - glob: "src/app/**/page.tsx"
+      kind: next-page
+    - glob: "bot/*.py"
+      kind: file
+    - kind: cli-command
+      commands:
+        - vocaas export
+EOF
+  printf 'export default () => null;\n' > "$dir/src/app/(app)/new/page.tsx"
+  printf 'def new(): pass\n' > "$dir/bot/new.py"
+  cat > "$dir/docs/feature-map/README.md" <<'EOF'
+# Feature Map
+
+| Feature | Trigger keywords | Route | Automation | Record |
+|---|---|---|---|---|
+EOF
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "main base: surfaces with no coverage"
+
+  # The pull request adds an Excluded line for its own surfaces: it must not exempt them.
+  git -C "$dir" checkout -qb pr-self
+  printf '\n%s\n' "$excluded" >> "$dir/docs/feature-map/README.md"
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "pr exempts its own surfaces"
+
+  out=$(bash "$CHECK_SCRIPT" "$dir" --base-ref main 2>&1) || rc=$?
+  assert_equals 1 "$rc" "a PR-tree Excluded line does not exempt its own surfaces"
+  assert_contains "$out" "page route /new" "PR-tree exclusion does not cover a page route"
+  assert_contains "$out" "surface file bot/new.py" "PR-tree exclusion does not cover a file surface"
+  assert_contains "$out" 'cli command `vocaas export`' "PR-tree exclusion does not cover a cli command"
+
+  # The same line on the default branch exempts them for a later pull request.
+  git -C "$dir" checkout -q main
+  git -C "$dir" checkout -qb main-excluded
+  printf '\n%s\n' "$excluded" >> "$dir/docs/feature-map/README.md"
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "default branch excludes the surfaces"
+  git -C "$dir" checkout -qb pr-later
+  printf 'unrelated\n' > "$dir/notes.txt"
+  git -C "$dir" add -A
+  git -C "$dir" commit -qm "unrelated change"
+
+  rc=0
+  out=$(bash "$CHECK_SCRIPT" "$dir" --base-ref main-excluded 2>&1) || rc=$?
+  assert_equals 0 "$rc" "a default-branch Excluded line exempts the surfaces"
+  assert_not_contains "$out" "[ERROR]" "excluded surfaces raise no error findings"
+
+  pass "Excluded line is read from the default branch, not the PR tree"
+}
+
 # Existing kinds' test functions above are unchanged; they run verbatim here.
 test_next_page_project
 test_file_surface_project
@@ -789,6 +852,7 @@ test_existing_kinds_with_cli_command
 test_local_mode_matches_ci
 test_unreadable_pr_body_file_fails
 test_readme_pre_push_example
+test_excluded_line_from_default_branch
 
 echo "All $passed tests passed!"
 exit 0

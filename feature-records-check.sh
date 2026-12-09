@@ -917,7 +917,7 @@ else:
                 page_routes[r] = p
 
         primary_by_record = {}
-        pr_rows, pr_excluded = parse_index(index_text)
+        pr_rows, _ = parse_index(index_text)
 
         for rp in sorted(records.keys()):
             front, body, error = split_record(records[rp])
@@ -998,7 +998,7 @@ else:
                 )
 
         if page_routes:
-            covered_routes = set(main_excluded + pr_excluded)
+            covered_routes = set(main_excluded)
             main_authorized = set()
             for r in main_rows:
                 for rt in r["routes"] + r["redirects"]:
@@ -1018,7 +1018,7 @@ else:
                     add_finding("page", "error", f"page route {route} ({file_path}) has no index row in {index_file} and no record")
 
         if file_surface_paths:
-            covered_files = set(main_excluded + pr_excluded)
+            covered_files = set(main_excluded)
             for rp, content in records.items():
                 front, _, _ = split_record(content)
                 if not front:
@@ -1038,7 +1038,7 @@ else:
                     )
 
         if cli_commands:
-            covered_commands = set(main_excluded + pr_excluded)
+            covered_commands = set(main_excluded)
             for rp, content in records.items():
                 front, _, _ = split_record(content)
                 if not front:

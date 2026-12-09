@@ -13,7 +13,7 @@ The checker evaluates seven consistency checks across feature surfaces, records,
 
 1. **Frontmatter valid**: Type must be `Feature`, required fields (`title`, `description`, `resource`, `tags`, `sources`, `generated`, `status`, `automation`, `number_changing`) must be present and well-formed.
 2. **Sources and resource exist**: Every path listed in `sources` must exist in the repository; every route or file specified in `resource` must exist, and a command surface must be a declared command.
-3. **Feature surface coverage**: Every discovered feature surface must be covered by a feature record; every index row must point to an existing record file.
+3. **Feature surface coverage**: Every discovered feature surface must be covered by a feature record or named on the index's `Excluded routes:` line; every index row must point to an existing record file. The `Excluded routes:` line is read from the index on the default branch only, so a pull request cannot exempt its own new surface by adding to it.
 4. **Index table agreement**: Each index row must match its record's resource and automation level.
 5. **Stale date warnings**: Records with `stale_after` dates in the past emit warnings to prompt re-verification.
 6. **Changed source tracking**: When files tracked by a record's `sources` are modified in a PR, either the record must be updated or the PR description must carry an `Opt-out: record - <reason>` declaration.
